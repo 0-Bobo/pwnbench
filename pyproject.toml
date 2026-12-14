@@ -77,7 +77,7 @@ dev = [
     "lief>=0.14,<1",           # 1.0 changed the API; loader falls back to pyelftools on its gaps
     "sympy>=1.14",
     "keystone-engine>=0.9.2",
-    "pycparser<3.12",
+    "pycparser<3.13",
 ]
 
 [build-system]
