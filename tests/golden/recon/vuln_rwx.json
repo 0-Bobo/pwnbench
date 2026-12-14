@@ -1,0 +1,20 @@
+{
+  "arch": "x86_64",
+  "bits": 64,
+  "format": "ELF",
+  "plan": [
+    "smc",
+    "emulate",
+    "rop_syscall",
+    "uncalled_fn",
+    "static_strings"
+  ],
+  "protections": {
+    "Fortify Source": "Disabled",
+    "NX (No-Execute)": "Enabled",
+    "PIE (ASLR)": "Disabled",
+    "RELRO": "None",
+    "RWX Segments": "YES (shellcode possible)",
+    "Stack Canary": "Disabled"
+  }
+}

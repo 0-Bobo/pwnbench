@@ -1,0 +1,22 @@
+{
+  "arch": "x86_64",
+  "bits": 64,
+  "format": "ELF",
+  "plan": [
+    "ret2win",
+    "keygen",
+    "static_strings",
+    "emulate",
+    "angr",
+    "uncalled_fn",
+    "z3"
+  ],
+  "protections": {
+    "Fortify Source": "Disabled",
+    "NX (No-Execute)": "Enabled",
+    "PIE (ASLR)": "Disabled",
+    "RELRO": "Partial",
+    "RWX Segments": "No",
+    "Stack Canary": "Disabled"
+  }
+}
