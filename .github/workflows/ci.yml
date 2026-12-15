@@ -1,0 +1,212 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays 06:00 UTC: run the deps-canary job below
+
+env:
+  UV_PROJECT_ENVIRONMENT: .uv   # match the Makefile so `uv sync` and `make` share one env
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+        enable-cache: true
+
+    - name: Set up Python ${{ matrix.python-version }}
+      run: uv python install ${{ matrix.python-version }}
+
+    - name: Install dependencies (locked)
+      run: uv sync --all-extras --dev --frozen
+
+    - name: Lint (ruff check + format --check)
+      run: make lint
+
+    - name: Test with coverage
+      run: make coverage
+
+    - name: Audit dependencies for known CVEs
+      run: make audit
+      continue-on-error: true
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      with:
+        file: ./coverage.xml
+        fail_ci_if_error: false
+      env:
+        CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # Solver suite against UNPINNED latest angr / unicorn / pwntools / capstone,
+  # so a breaking backend release is caught on a schedule instead of mid-CTF.
+  # Weekly (see the cron above) or on demand; never gates a PR.
+  deps-canary:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    - name: Set up Python
+      run: uv python install 3.13
+    - name: Solver suite vs unpinned latest backends
+      run: make deps-canary
+
+  # Phase 38 groundwork: third-party license inventory over the MIT core.
+  # The core-only pass (`make license-inventory`'s `uv sync --no-dev` gate)
+  # FAILS the job on any GPL/AGPL/LGPL license in the core dependency set
+  # (verified clean today); the full-extras pass only flags the known copyleft
+  # entries among the runtime-optional extras: py7zr LGPL-2.1, pwntools mixed
+  # MIT/GPL, paramiko (transitive) LGPL-2.1, pyvex (transitive) BSD+GPL-2.0.
+  license-inventory:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+        enable-cache: true
+
+    - name: Set up Python
+      run: uv python install 3.12
+
+    - name: License inventory (core gate + full-extras flags)
+      run: make license-inventory
+
+    - name: Upload license inventory
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: license-inventory-${{ github.sha }}
+        path: artifacts/
+
+  # Phase 38 groundwork: build the distributable artifact, tagged with the commit
+  # SHA: wheel + sdist (uv build) plus a Docker image (minimal Dockerfile running
+  # `python main.py`): then smoke it and stub the signing step.
+  artifact:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+        enable-cache: true
+
+    - name: Set up Python
+      run: uv python install 3.12
+
+    - name: Build wheel + sdist
+      run: uv build
+
+    - name: Assert artifacts exist, tag with commit SHA
+      run: |
+        test -n "$(ls dist/triage-*.whl)" || { echo "FAIL: no wheel in dist/"; exit 1; }
+        test -n "$(ls dist/*.tar.gz)" || { echo "FAIL: no sdist in dist/"; exit 1; }
+        echo "${{ github.sha }}" > dist/COMMIT.txt
+
+    # The Docker image installs from source, so this is the only check that
+    # exercises the built WHEEL itself.
+    - name: Smoke the wheel in a clean venv
+      run: |
+        uv venv smoke-wheel && uv pip install --python smoke-wheel/bin/python dist/triage-*.whl
+        smoke-wheel/bin/python -c "import triage_web.server; print('wheel smoke ok')"
+
+    - name: "Build Docker image (tag: commit SHA)"
+      run: docker build -t triage:${{ github.sha }} .
+
+    - name: Smoke the image (core server importable)
+      run: |
+        docker run --rm --entrypoint python triage:${{ github.sha }} -c "import triage_web.server; print('image smoke ok')"
+
+    - name: Export image into the dist bundle
+      run: docker save triage:${{ github.sha }} | gzip > dist/triage-${{ github.sha }}.docker.tar.gz
+
+    # PLACEHOLDER: no signing key/secrets exist yet, so no signature is produced
+    # here (a fake signature would be worse than none). When the operator
+    # provisions the CI secrets, replace this step with the real sign-blob call:
+    #   required CI secret: SIGNING_KEY        (cosign/minisign private key, ASCII-armored)
+    #   optional CI secret: SIGNING_PASSPHRASE
+    #   e.g.: cosign sign-blob --yes --key env://SIGNING_KEY dist/triage-*.whl \
+    #           > dist/triage-*.whl.sig
+    - name: Sign artifacts (placeholder, SIGNING_KEY not provisioned)
+      run: echo "UNSIGNED, signing key not provisioned yet (needs CI secret SIGNING_KEY)" > dist/UNSIGNED.md
+
+    - name: Upload distribution bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: triage-dist-${{ github.sha }}
+        path: dist/
+
+  # Phase 38: enforce the DISTRIBUTION.md "Cold-start promise": a cold machine
+  # goes from one artifact to a working UI in ≤ 5 minutes, so 300 s is the
+  # promise, not a tuning knob. Needs the artifact job so the wheel being timed
+  # is exactly the bundle a customer downloads. Deliberately bare: no uv, no
+  # setup-python, no project env: a cold machine has none of those, only the
+  # system interpreter. The flow below is one command that
+  # scripts/coldstart_check.py times end to end (venv creation included: the
+  # promise counts the whole cold machine, not just the pip install).
+  coldstart:
+    needs: artifact
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Download the distribution bundle built by the artifact job
+      uses: actions/download-artifact@v4
+      with:
+        name: triage-dist-${{ github.sha }}
+        path: dist/
+
+    - name: "Cold-start check (≤ 300 s: clean venv → wheel install → boot → HTTP 200)"
+      run: |
+        cat > coldstart_flow.sh <<'EOF'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        python3 -m venv coldstart-venv
+        coldstart-venv/bin/pip install --no-cache-dir --quiet dist/triage-*.whl
+        # Local-start invocation per main.py / triage_web/server.py main():
+        # default host is already 127.0.0.1 (loopback needs no
+        # --i-understand-the-network-risk; that flag only gates non-loopback
+        # hosts). Port 8899: the runner VM is fresh, so any port is ephemeral.
+        coldstart-venv/bin/python -c "from triage_web.server import main; main()" --host 127.0.0.1 --port 8899 &
+        server_pid=$!
+        trap 'kill $server_pid 2>/dev/null || true' EXIT
+        for _ in $(seq 1 60); do
+          if curl -fsS -o /dev/null http://127.0.0.1:8899/; then
+            echo "cold-start flow OK: HTTP 200 from /"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "FAIL: server never answered HTTP 200 on / within 60s of polling"
+        exit 1
+        EOF
+        python3 scripts/coldstart_check.py --threshold-seconds 300 -- bash coldstart_flow.sh
