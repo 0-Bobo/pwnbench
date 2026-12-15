@@ -2355,9 +2355,6 @@ class Disassembler:
             builder = CFGBuilder()
             graph = builder.build(pcode_ops, base_addr=analysis.get("address", 0))
 
-            if not graph.blocks:
-                return "// CFG construction produced no blocks"
-
             ctx = build_ssa(graph)
 
             pipeline = default_pipeline()

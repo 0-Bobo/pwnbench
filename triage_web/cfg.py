@@ -381,9 +381,10 @@ class CFGStructurer:
         for block in self.graph.blocks:
             if block.loop_header:
                 for s in block.succs:
-                    if self.domtree._dominates(block, s):
+                    if block in s.succs or self.domtree._dominates(block, s):
                         block.block_type = BlockType.WHILE
                         block.loop_body = self._collect_loop_body(block, s)
+                        break
 
     def _collect_loop_body(self, header: BasicBlock, back_edge: BasicBlock) -> set[BasicBlock]:
         body = set()

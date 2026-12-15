@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .cfg import BasicBlock, BlockType, find_if_merge
-from .pcode import OpCode, PcodeOp, Varnode
+from .pcode import REGISTERS, OpCode, PcodeOp, Varnode
 from .ssa_engine import SSAContext
 
 
@@ -93,6 +93,11 @@ class CCodeGenerator:
         if (block.succs and not block.last_op) or not block.last_op.is_branch:
             for s in block.succs:
                 self._emit_block_graph(s, visited)
+        elif block.succs and block.last_op.opcode == OpCode.CBRANCH:
+            if len(block.succs) >= 2:
+                self._emit_condition(block, visited)
+            else:
+                self._emit_block_graph(block.succs[0], visited)
         elif block.succs and block.last_op.opcode == OpCode.BRANCH:
             if block.succs[0] not in visited:
                 label = self._block_label(block.succs[0])
@@ -179,6 +184,19 @@ class CCodeGenerator:
             if op.opcode == OpCode.CBRANCH and op.inputs:
                 cond_vn = op.inputs[0]
                 def_op = cond_vn.def_op
+                if def_op is None:
+                    def_op = next(
+                        (
+                            o
+                            for o in reversed(block.ops)
+                            if o.output is not None
+                            and o.output.space is cond_vn.space
+                            and o.output.offset == cond_vn.offset
+                            and o.output.size == cond_vn.size
+                            and o.opcode in self._NEGATE_OPCODE
+                        ),
+                        None,
+                    )
                 if def_op is not None and len(def_op.inputs) >= 2:
                     opcode = def_op.opcode
                     operands = def_op.inputs[:2]
@@ -213,7 +231,7 @@ class CCodeGenerator:
         if op.is_copy and op.output:
             return self._emit_copy(op)
 
-        if op.opcode in (
+        if op.output and op.opcode in (
             OpCode.INT_ADD,
             OpCode.INT_SUB,
             OpCode.INT_MULT,
@@ -226,10 +244,10 @@ class CCodeGenerator:
         ):
             return self._emit_arith(op)
 
-        if op.opcode in (OpCode.INT_NEGATE, OpCode.INT_2COMP):
+        if op.output and op.opcode in (OpCode.INT_NEGATE, OpCode.INT_2COMP):
             return self._emit_unary(op)
 
-        if op.opcode in (OpCode.INT_ZEXT, OpCode.INT_SEXT):
+        if op.output and op.opcode in (OpCode.INT_ZEXT, OpCode.INT_SEXT):
             return self._emit_extend(op)
 
         if op.opcode == OpCode.PTRADD and op.output:
@@ -237,9 +255,6 @@ class CCodeGenerator:
 
         if op.opcode == OpCode.PTRSUB and op.output:
             return self._declare_and_assign(op)
-
-        if not op.output and op.opcode in (OpCode.INT_SUB, OpCode.INT_AND):
-            return ""
 
         if op.output:
             return self._declare_and_assign(op)
@@ -374,25 +389,10 @@ class CCodeGenerator:
         return "unknown"
 
     def _register_name(self, offset: int, size: int) -> str:
-        rev_map = {
-            0x0000: "rax",
-            0x0008: "rbx",
-            0x0010: "rcx",
-            0x0018: "rdx",
-            0x0020: "rsi",
-            0x0028: "rdi",
-            0x0030: "rbp",
-            0x0038: "rsp",
-            0x0040: "r8",
-            0x0048: "r9",
-            0x0050: "r10",
-            0x0058: "r11",
-            0x0060: "r12",
-            0x0068: "r13",
-            0x0070: "r14",
-            0x0078: "r15",
-            0x0080: "rip",
-        }
+        rev_map: dict[int, str] = {}
+        for (off, sz), name in REGISTERS.items():
+            if sz == 8 and off not in rev_map:
+                rev_map[off] = name.lower()
         name = rev_map.get(offset, f"reg_{offset:x}")
         if size < 8:
             return f"({name} & {'0x' + 'f' * (size * 2)})"

@@ -368,8 +368,8 @@ make check      # ruff check + ruff format --check + pytest
 make coverage   # + term-missing / html / xml
 ```
 
-- 4,050 tests. `fail_under = 100` on the shipped web surface; the Linux run
-  (2026-12-14) measured 100% and the gate is green. The solver-strategy
+- 4,217 tests. `fail_under = 100` on the shipped web surface; the Linux run
+  (2026-12-15) measured 100% and the gate is green. The solver-strategy
   layer drives angr/unicorn/pwntools, so it is exercised end to end but left out
   of the line-coverage gate; `make coverage-strat` reports its real number, and a
   module only joins that opt-out list together with a golden-output test.

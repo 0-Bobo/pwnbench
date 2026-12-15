@@ -108,7 +108,7 @@ def resolve(rel: str, root: Path | None = None) -> Path | None:
 
 
 @functools.lru_cache(maxsize=8)
-def _inline_hashes(path: str, _mtime_ns: int) -> tuple[str, ...]:
+def _inline_hashes(path: str, _mtime_ns: int, _size: int) -> tuple[str, ...]:
     data = Path(path).read_bytes()
     return tuple(
         "'sha256-" + base64.b64encode(hashlib.sha256(m.group(1)).digest()).decode("ascii") + "'"
@@ -118,7 +118,7 @@ def _inline_hashes(path: str, _mtime_ns: int) -> tuple[str, ...]:
 
 def csp(entry_path: Path) -> str:
     st = entry_path.stat()
-    hashes = _inline_hashes(str(entry_path), st.st_mtime_ns)
+    hashes = _inline_hashes(str(entry_path), st.st_mtime_ns, st.st_size)
     script_src = " ".join(("'self'", *hashes, "'wasm-unsafe-eval'"))
     return (
         "default-src 'none'; "

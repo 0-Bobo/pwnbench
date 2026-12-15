@@ -1715,6 +1715,36 @@ def api_disasm_decompile(vaddr: str = "0x0"):
     }
 
 
+@app.get("/api/disasm/decompile/pcode")
+def api_disasm_decompile_pcode(vaddr: str = "0x0"):
+    loader = _get_loader()
+    disasm = _session.require_disasm()
+    addr = _parse_hex_param(vaddr, "vaddr")
+
+    known_calls = _session.get_known_calls()
+
+    nexts = [a2 for _, a2 in loader.get_functions() if a2 > addr]
+    next_addr = min(nexts) if nexts else addr + 256
+    size = min(next_addr - addr, 8192)
+
+    data = loader.read_vaddr(addr, size)
+    if not data:
+        return {"code": "// no code at " + vaddr, "address": vaddr}
+
+    analysis = disasm.analyze_function(data, addr, known_calls)
+    string_map = build_string_map(loader, analysis.get("insns", []))
+    func_name = (
+        known_calls.get(addr) or next((n for n, a in loader.get_functions() if a == addr), "") or f"sub_{addr:x}"
+    )
+    pcode_c = disasm.decompile_with_pcode(analysis, known_calls, string_map, func_name)
+    return {
+        "address": vaddr,
+        "code": pcode_c,
+        "func_name": func_name,
+        "insn_count": len(analysis.get("insns", [])),
+    }
+
+
 @app.get("/api/xrefs")
 def api_xrefs(vaddr: str = "0x0"):
     xrefs = _session.require_xrefs()
@@ -2370,6 +2400,7 @@ def api_autopwn(
     local_port: int | None = None,
     args: str | None = None,
     stdin: str = "",
+    find_binary_flag: bool = False,
 ):
     _get_loader()
     from triage_web.autopwn import solve
@@ -2397,6 +2428,7 @@ def api_autopwn(
             server_cmd=server_cmd,
             args=target_args,
             stdin=stdin,
+            find_binary_flag=find_binary_flag,
         )
     finally:
         _discard_workdirs(workdirs)
@@ -2404,6 +2436,8 @@ def api_autopwn(
         "path": result.path,
         "success": result.success,
         "flag": result.flag,
+        "binary_flag": result.binary_flag,
+        "binary_flag_reason": result.binary_flag_reason,
         "strategy": result.strategy,
         "seconds": result.seconds,
         "plans": result.plans,
@@ -2426,6 +2460,7 @@ def api_autopwn_stream(
     local_port: int | None = None,
     args: str | None = None,
     stdin: str = "",
+    find_binary_flag: bool = False,
 ):
     import json
     import queue
@@ -2473,6 +2508,7 @@ def api_autopwn_stream(
                 server_cmd=server_cmd,
                 args=target_args,
                 stdin=stdin,
+                find_binary_flag=find_binary_flag,
             )
         except Exception as exc:
             events.put({"kind": "error", "message": f"{type(exc).__name__}: {exc}"})

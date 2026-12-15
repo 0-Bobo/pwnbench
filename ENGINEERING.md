@@ -45,18 +45,13 @@ from the same primitives Ghidra uses internally:
   needed) and a De Morgan negation table so an if-with-no-else renders as
   `if (cond)` instead of `if (!!cond)` or an inverted mess.
 
-Both pipelines exist in the same file tree, and there's even a method,
-`decompile_with_pcode_demo`, that runs the target through both and prints
-them side by side for comparison. The string-matching decompiler ships
-because it's good enough for CTF-sized functions and has a test suite that
-holds it at 100% coverage. The p-code pipeline is architecturally the more
-correct of the two (it reasons about control flow structurally, not by
-pattern-matching text), but it isn't wired into any HTTP route, and the
-`strat_*`/pcode modules are excluded from the coverage gate on purpose. It
-stays on the bench rather than becoming the default, because swapping a
-decompiler that already works for one that's "more correct" but less
-battle-tested is exactly the kind of change this project's own
-contributing rules say to avoid without a regression suite to match.
+Both pipelines live in the same file tree. `decompile_with_pcode` is wired
+to `GET /api/disasm/decompile/pcode`, and the p-code modules are inside the
+coverage gate with the rest of the package. The string-matching decompiler
+stays the default because it is good enough for CTF-sized functions and has
+the battle scars; the p-code route is the checked one: its lift output is
+held to Ghidra 12.2's own per-instruction p-code by the differential
+harness in section 7.
 
 **Verified bugs, now fixed.** Running both decompilers side by side on real
 sample binaries (`decompile_with_pcode_demo` exists for exactly this) turned
@@ -82,9 +77,11 @@ up three concrete problems in the p-code path, all fixed:
   emitted call.
 - **No prologue/epilogue idiom recognition.** `push rbp; mov rbp, rsp`
   rendered as raw stack arithmetic (`long tmp_0 = tmp_0 - 8; *(tmp_0) =
-  rbp; ...`). The Translator now recognizes the frame-setup pair and lifts
-  it to no ops (`leave` already lifted to none). `pop rbp` epilogues are
-  removed by dead-code elimination.
+  rbp; ...`). The first fix elided the frame-setup pair at lift time; the
+  table-driven rewrite (section 7) removed that elision again, because a
+  differential harness that joins every address needs every instruction to
+  translate, and the downstream dead-code elimination already cleans up the
+  dead frame stores.
 
 Alongside the three, two latent lift bugs surfaced while fixing the first:
 a `cmp` against a sized memory operand built no flag varnodes (the
@@ -202,3 +199,122 @@ between a reason and a finding, and keep a test per call site that pins
 which side the caller reads. When a defect turns out to be a pattern
 rather than an instance, fix it by searching for the pattern across the
 codebase, not by fixing the case a report happened to name.
+
+## 7. The p-code differential harness
+
+The lifter in `triage_web/pcode.py` is table-driven, and the table is
+derived from, and checked against, Ghidra 12.2's own p-code output for
+x86-64. `scripts/differential_pcode/` holds the harness; it is a Linux-only
+development tool and is not part of the runtime package.
+
+- `dump_ghidra_pcode.py` runs headless PyGhidra over a directory of ELF
+  binaries and writes one JSON file per binary: every instruction with its
+  exact ordered op list, varnodes with space, offset, size, and register
+  name. Point it at a downloaded Ghidra install with `GHIDRA_INSTALL_DIR`
+  and `JAVA_HOME`; nothing is pip-installed. Cap the JVM with
+  `-Xmx` (6g held 72 binaries including sshd and objdump on a 16GB box);
+  `MAX_INSNS` (default 1500000) stops a pathological binary from taking
+  the whole run down, and a dump that hit the cap records `"truncated":
+  true`.
+- `dump_local.py` produces the same schema from capstone (detail mode on)
+  fed through the repository's own lifter. The lifter consumes typed
+  operand descriptors (register family plus offset, memory form, immediate
+  value) instead of parsing operand text, so the differential path cannot
+  drift on operand syntax.
+- `gen_tables.py` derives `triage_web/pcode_tables.py` from the dumps. For
+  each mnemonic and operand-pattern family it tokenizes Ghidra's op
+  sequence: operand-boundable registers become family tokens, immediates
+  and RIP-relative displacements become slots, unique temps are numbered by
+  first use, and Ghidra's flag writes stay in Ghidra's order. Structurally
+  identical examples merge into one template with a set of accepted
+  constants. The committed table carries a generated header citing the
+  derivation.
+- `compare.py` joins the two streams per address and normalizes before
+  comparing: unique varnodes by size, commutative operand sort, conditional
+  branch flag chains collapsed to the branch itself. It prints total
+  agreement, a per-mnemonic table, a per-opcode table, and the first
+  mismatches with both sides.
+
+Measured on 72 x86-64 ELF binaries, 2,447,903 Ghidra instructions:
+2,428,769 agree, 99.218%. The fixture test
+(`tests/test_pcode_fixture.py`) pins the same agreement on
+`samples/keycheck` against a committed Ghidra dump
+(`tests/fixtures/keycheck_ghidra.json`) so the invariant holds in `pytest`
+without Ghidra installed.
+
+What was fixed to get there, each found by a mismatch example: frame-setup
+elision removed (every instruction translates); the register table made
+deterministic (derived from the dumps, hash-free); unknown mnemonics return
+an explicit `UNSUPPORTED` marker instead of silence; SSE lane views
+(`XMM*_Da` reads inside packed compares) bound as family tokens instead of
+freezing the derivation example's registers; `lea`'s machinery-address
+slots stopped requiring the memory operand size to equal the address size;
+immediate matching made width-aware (Ghidra renders `cmp r32, -1` as the
+const 4294967295); `nop` lifts to no ops, matching Ghidra.
+
+Listed residuals, measured, not fixed:
+
+| family | agree/total | why |
+| --- | --- | --- |
+| `*.REP` string ops | 0/1042 | Ghidra lowers them to a `CBRANCH` loop via callother machinery the lifter does not model |
+| CPUID | 0/35 | same callother-driven expansion |
+| PSHUFD | 2/61 | the shuffle immediate becomes computed selector constants inside Ghidra's op sequence; each order needs its own template |
+| MOVZX | 26328/27814 | partial coverage across width pairs |
+| IMUL | 2354/2772 | three-operand forms partially covered |
+| x87 compare/move forms | scattered | FCOMIP 0/16, FSTP 174/200, FXCH 27/32 |
+
+The remaining non-listed mass sits in near-miss families (LEA 98.69%,
+MOVSX 98.42%, TEST 99.15%). 148,926 local instructions have no Ghidra
+counterpart (alignment padding and addresses Ghidra declines to lift);
+they are excluded from the denominator rather than counted as agreement.
+\n
+## 8. The autopwn corpus benchmark
+
+`scripts/run_openecsc_benchmark.py` drives the autopwn strategy pipeline
+(`triage_web/autopwn`) over the 24 challenge binaries in
+`benchmarks/openecsc2024`. The corpus is fetched by
+`scripts/fetch_openecsc_corpus.py` from upstream `ECSC2024/openECSC-2024`
+and pinned by `benchmarks/openecsc2024/.corpus-manifest.json` (commit
+`2602f22c664e`, tree `b16cbc954626`); the binaries are not part of the
+runtime package. Outcomes are typed: `solved`, `no-flag`, `out-of-scope`
+(service rows with no exploitable binary), `no-binary` (absent from the
+upstream tree). The default budget is 60 seconds per challenge, split
+across strategies by the planner score.
+
+Full-corpus results, 60-second budget: 2 solved (round-2/pwn02 via
+`ret2libc`, round-2/rev03 via `angr`), 16 `no-flag` with recorded
+attempts, 5 `out-of-scope`, 1 `no-binary` (round-4/rev03, missing
+upstream). The service lane staged 10 rows for serving
+(`provide_service_binary` + `stage_serve_tree` + `measure_serve_bases`):
+7 with the bundled dynamic loader, 3 on the system loader, each with a
+synthesized FLAG injected. One earlier
+version of the runner dropped every bundled-pwn row before strategies
+ran: `RunCtx.companions` values are heterogeneous (path strings plus
+structured entries such as the libdirs list), and the pcap/dex
+companion scans iterated all values, crashing on non-strings. The scan
+now goes through a typed helper that keeps only string values.
+
+Why the remaining rows stay `no-flag`, from the recorded attempt reasons:
+
+- No overflow-reachable stack-constant guard (7 rows): the binary reads
+  bounded input into a heap buffer or checks a magic value; the
+  corruption precondition does not hold. This is the honest answer, not
+  a strategy failure.
+- Watchdog kills on heavy strategies (`angr`, `ret2libc`, `emulate`,
+  `z3`, `brute`): the per-strategy budget slice expired before a
+  constraint solve finished. Widening the budget trades wall time for
+  marginal rows.
+- Interpreter challenges (round-1/rev01, rev01/rev02 bytecode VMs):
+  the VM runs the companion bytecode and answers `no`; there is no
+  memory-corruption surface for the current strategy set. `vm_lift`
+  learns the op map but does not interpret companion programs.
+- Binary-shape gaps: round-2/rev02 self-modifies to a header the
+  parser rejects after repair (`Too small e_phentsize: 0`);
+  round-4/rev02 needs a synthetic TLS model for GS-relative accesses;
+  round-4/rev01 has 7 gadgets but no `pop rax; syscall` chain.
+- Decoys: round-2/rev01's format-string leak prints a planted
+  `FLAG: not in this build` string.
+
+The benchmark is deterministic in outcome distribution across runs
+(two independent full runs produced the same outcome per row);
+per-strategy timing varies with machine load.

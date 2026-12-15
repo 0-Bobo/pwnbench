@@ -44,6 +44,35 @@ class ActionPipeline:
                 print(f"  {a.name}: {a._count} changes")
 
 
+_STACK_REG_OFFSETS = (0x20, 0x28)
+
+
+class StackTrim(Action):
+    """Remove stack-pointer bookkeeping writes left by frame idioms.
+
+    The lifter translates every instruction, including push/pop/sub rsp
+    sequences. Register reads through RSP/RBP stay untouched, so local
+    slots addressed off the frame keep rendering; only the writes are
+    dropped and the dead def chains fall to DeadCodeElimination.
+    """
+
+    def __init__(self):
+        super().__init__("stack_trim")
+
+    def apply(self, ctx: SSAContext) -> bool:
+        changed = False
+        for block in ctx.graph.blocks:
+            kept = []
+            for op in block.ops:
+                out = op.output
+                if out is not None and out.is_register() and out.offset in _STACK_REG_OFFSETS:
+                    changed = True
+                    continue
+                kept.append(op)
+            block.ops = kept
+        return changed
+
+
 class DeadCodeElimination(Action):
     def __init__(self):
         super().__init__("dead_code_elimination", repeat=True)
@@ -258,8 +287,9 @@ class UnreachableBlockElimination(Action):
                     work.append(s)
 
         changed = False
+        before = len(ctx.graph.blocks)
         ctx.graph.blocks = [b for b in ctx.graph.blocks if b in reachable]
-        if len(ctx.graph.blocks) < len(reachable):
+        if len(ctx.graph.blocks) < before:
             changed = True
         return changed
 
@@ -321,6 +351,7 @@ def default_pipeline() -> ActionPipeline:
     pipeline.add_phase(
         "simplify",
         [
+            StackTrim(),
             DeadCodeElimination(),
             CopyPropagation(),
             TrivialArithElimination(),

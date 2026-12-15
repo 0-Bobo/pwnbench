@@ -1,6 +1,6 @@
 [project]
 name = "triage"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local CTF workbench for binary analysis, autopwn, packet captures and crypto challenges"
 readme = "README.md"
 license = { text = "MIT" }
@@ -113,6 +113,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # frontend.py is a single embedded HTML/CSS/JS document string, never wrap it.
 "triage_web/frontend.py" = ["E501"]
+# pcode_tables.py is generated from Ghidra 12.2 p-code dumps; template dicts
+# stay on one line.
+"triage_web/pcode_tables.py" = ["E501"]
 # knowledge.py embeds aligned tables; solvers.py runs the user's own solver
 # script via subprocess: that IS the feature.
 "triage_web/knowledge.py" = ["E501"]
@@ -213,14 +216,6 @@ omit = [
   "venv/*",
   "*/site-packages/*",
   "triage_web/__main__.py",  # `python -m triage_web` shim
-  # Experimental Ghidra-style p-code decompiler pipeline: reachable from no
-  # HTTP route (only engine.decompile_with_pcode, which nothing calls).
-  # Drop these from the omit list once it's wired up and tested.
-  "triage_web/pcode.py",
-  "triage_web/cfg.py",
-  "triage_web/ssa_engine.py",
-  "triage_web/emit_c.py",
-  "triage_web/decompile_actions.py",
   # autopwn solver strategies drive angr / unicorn / pwntools. They are
   # exercised end-to-end by tests/autopwn against the samples/ fixtures,
   # but line-counting them means every libc stub + runtime-detection branch, and
@@ -290,9 +285,7 @@ omit = [
 ]
 
 [tool.coverage.report]
-# The shipped surface is fully covered; keep it that way. The experimental
-# p-code pipeline (pcode/cfg/ssa_engine/emit_c/decompile_actions) is omit-ed
-# above and is the only untested code in the package.
+# The shipped surface is fully covered; keep it that way.
 fail_under = 100
 exclude_lines = [
   "pragma: no cover",
@@ -303,7 +296,4 @@ exclude_lines = [
   # optional-dependency guards: only reachable by uninstalling the lib
   "except ImportError",
   'if __name__ == "__main__":',
-  # engine's alternate p-code decompiler entry points, call the omit-ed
-  # experimental pipeline and are reachable from no route.
-  "def decompile_with_pcode",
 ]

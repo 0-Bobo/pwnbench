@@ -263,10 +263,11 @@ def test_ret2libc_nocanary_script_stays_byte_identical():
 
     script = _emit_script("/bin/true", 40, "puts", "127.0.0.1", None)
     # the pre-change no-canary output pinned whole: the canary machinery must not
-    # drift a single byte of the flow every other pwn row takes
+    # drift a single byte of the flow every other pwn row takes (re-pinned when the
+    # serve-bases env forwarding landed in the emitted script)
     assert (
         hashlib.sha256(script.encode("utf-8")).hexdigest()
-        == "6aacc7a980c41e75095f1f6e0260b048995d0f42a39748f2a84079602ff0985d"
+        == "0488b505f37cf0071093996ff5dcf5ef214a55fa2955762a42ecf44932cf0f84"
     )
     # the interpolation points the canary path rewires, pinned exactly
     assert 'seq.append(elf.symbols["main"])' in script

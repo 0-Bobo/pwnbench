@@ -311,6 +311,11 @@ def sync_file(root: Path, challenge: str, entry: dict) -> bool:
     finally:
         if part.exists():
             part.unlink()
+    # git tree mode 100755 marks executables; the corpus must land runnable or
+    # every exec-based strategy (run_target, socat serve, setarch measure) dies
+    # with Permission denied before it starts.
+    if entry.get("mode") == "100755":
+        target.chmod(0o755)
     return True
 
 

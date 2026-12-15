@@ -436,6 +436,75 @@ def _first_elf_in(directory: Path) -> str | None:
     return None
 
 
+def _first_elf_in_filtered(directory: Path) -> str | None:
+    """Like _first_elf_in, but loader/libc support files (ld-linux*, libc.so*)
+    never qualify as the served binary."""
+    if not directory.is_dir():
+        return None
+    for candidate in sorted(directory.iterdir()):
+        if not candidate.is_file() or target_kind(candidate) != "elf":
+            continue
+        if _is_loader_or_libc_name(candidate.name):
+            continue
+        return str(candidate)
+    return None
+
+
+def stage_serve_tree(
+    binary_path: str | Path,
+    *,
+    ld_path: str | Path | None = None,
+    libdirs: list[str | Path] | None = None,
+) -> dict | None:
+    """Copy the served binary plus its bundled loader/libc files into an
+    executable tmp workdir. Staging is unconditional: the corpus may carry
+    loader files without exec bits and the serve must not depend on the
+    source tree's permissions. Returns {"binary", "ld", "libdirs", "workdir"}
+    with the staged paths ("libc" alongside "libdirs" when a libc.so* was
+    staged), or None when the binary cannot be copied."""
+    bp = Path(binary_path)
+    try:
+        bp.stat()
+    except OSError:
+        return None
+    workdir = tmpstore.make_workdir("triage-serve-")
+    dest = workdir / bp.name
+    try:
+        shutil.copyfile(bp, dest)
+        dest.chmod(0o755)
+    except OSError:
+        return None
+    staged = {"binary": str(dest), "ld": None, "libdirs": None, "workdir": str(workdir)}
+    if ld_path is not None:
+        try:
+            ld_dest = workdir / Path(ld_path).name
+            shutil.copyfile(ld_path, ld_dest)
+            ld_dest.chmod(0o755)
+            staged["ld"] = str(ld_dest)
+        except OSError:
+            staged["ld"] = None
+            return staged
+    if libdirs:
+        lib_root = workdir / "lib"
+        libc_name = None
+        try:
+            lib_root.mkdir()
+            for d in libdirs:
+                for f in sorted(Path(d).iterdir()):
+                    if not f.is_file():
+                        continue
+                    t = lib_root / f.name
+                    shutil.copyfile(f, t)
+                    t.chmod(0o755)
+                    if libc_name is None and f.name.startswith("libc.so"):
+                        libc_name = f.name
+        except OSError:
+            return staged
+        staged["libdirs"] = [str(lib_root)]
+        staged["libc"] = str(lib_root / libc_name) if libc_name else None
+    return staged
+
+
 def build_service_binary(
     challenge_dir: str | Path,
     entry: dict,
@@ -445,10 +514,26 @@ def build_service_binary(
 ) -> str | None:
     challenge_dir = Path(challenge_dir)
     src_dir = challenge_dir / "src"
-    if not (src_dir / "Makefile").is_file():
-        return None
 
     if not _on_linux():
+        return None
+
+    # An existing usable ELF in the source tree beats a make run: several
+    # challenge sources ship only the compiled artifact (their Makefile
+    # references sources the corpus does not carry, or there is no Makefile at
+    # all), so discovery must not gate on the make prerequisites.
+    # `dist` holds shipped third-party runtimes (JS engines, emulator kits),
+    # not the challenge service; loader/libc names are support files, never the
+    # served target.
+    build_dirs = [challenge_dir / "checker", src_dir / "build", src_dir]
+    if src_dir.is_dir():
+        build_dirs.extend(sorted(d for d in src_dir.iterdir() if d.is_dir() and d.name != "dist"))
+    for directory in build_dirs:
+        found = _first_elf_in_filtered(directory)
+        if found:
+            return found
+
+    if not (src_dir / "Makefile").is_file():
         return None
 
     work = str(src_dir)
@@ -460,7 +545,7 @@ def build_service_binary(
     if res.returncode != 0:
         return None
 
-    for directory in (challenge_dir / "checker", src_dir / "build", src_dir):
+    for directory in build_dirs:
         found = _first_elf_in(directory)
         if found:
             return found
@@ -571,12 +656,18 @@ def _resolve_bundled_pair(challenge_dir: str | Path) -> dict | None:
     }
 
 
+_NO_ASLR_PREFIX = "setarch $(uname -m) -R"
+
+
 def build_server_cmd(binary_path: str | Path, flag_value: str, port: int, *, workdir: str | Path | None = None) -> str:
-    chdir = f",chdir={_sh_quote(str(Path(workdir).resolve()))}" if workdir else ""
-    return (
-        f"FLAG={_sh_quote(flag_value)} socat TCP-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork "
-        f"EXEC:{_sh_quote(str(Path(binary_path).resolve()))}{chdir}"
-    )
+    """Serve the target through socat's SHELL span with ASLR disabled, so the
+    per-connection process layout (PIE load base, libc base) is deterministic
+    and the harness can measure it once (measure_serve_bases) instead of every
+    strategy leaking for it. Same span/quoting discipline as
+    build_bundled_server_cmd (live-verified there)."""
+    chdir = f",chdir={Path(workdir).resolve()!s}" if workdir else ""
+    inner = f"exec {_NO_ASLR_PREFIX} {_sh_quote(str(Path(binary_path).resolve()))}"
+    return f'FLAG={_sh_quote(flag_value)} socat TCP-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork SHELL:"{inner}"{chdir}'
 
 
 def build_bundled_server_cmd(
@@ -604,10 +695,91 @@ def build_bundled_server_cmd(
     chdir = f",chdir={Path(workdir).resolve()!s}" if workdir else ""
     libs = ":".join(str(Path(d).resolve()) for d in libdirs)
     inner = (
-        f"exec {_sh_quote(str(Path(ld_path).resolve()))} --library-path {_sh_quote(libs)} "
+        f"exec {_NO_ASLR_PREFIX} {_sh_quote(str(Path(ld_path).resolve()))} --library-path {_sh_quote(libs)} "
         f"{_sh_quote(str(Path(binary_path).resolve()))}"
     )
     return f'FLAG={_sh_quote(flag_value)} socat TCP-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork SHELL:"{inner}"{chdir}'
+
+
+def measure_serve_bases(
+    binary_path: str | Path,
+    *,
+    ld_path: str | Path | None = None,
+    libdirs: list[str | Path] | None = None,
+    timeout: float = 3.0,
+) -> dict | None:
+    """Launch the exact inner command the socat serve uses (same no-ASLR
+    prefix, same loader wrapping), read the live process's maps for the binary
+    load base and the linked libc base, then kill it. The bases are stable
+    across connections because the serve builders disable ASLR, so one
+    measurement stands for every connection the exploit strategies make.
+    Returns {"bin_base", "libc_base", "libc_path"} (any entry None when not
+    found), or None on non-Linux hosts or any launch/read failure - callers
+    must treat None as "no measured bases" and fall back to leak-driven
+    behavior. stdin is held open (never written) so stdin-blocking services
+    stay alive for the whole read window."""
+    if platform.system() != "Linux":
+        return None
+    bin_abs = str(Path(binary_path).resolve())
+    parts = "exec " + _NO_ASLR_PREFIX + " "
+    if ld_path is not None:
+        parts += _sh_quote(str(Path(ld_path).resolve())) + " --library-path "
+        parts += _sh_quote(":".join(str(Path(d).resolve()) for d in (libdirs or []))) + " "
+    parts += _sh_quote(bin_abs)
+    try:
+        proc = subprocess.Popen(
+            ["/bin/bash", "-c", parts],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except (OSError, FileNotFoundError):
+        return None
+    deadline = time.monotonic() + max(0.5, timeout)
+    bin_base = None
+    libc_base = None
+    libc_path = None
+    try:
+        maps_path = f"/proc/{proc.pid}/maps"
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                text = Path(maps_path).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                time.sleep(0.05)
+                continue
+            for line in text.splitlines():
+                fields = line.split()
+                if len(fields) < 6:
+                    continue
+                path_field = fields[5]
+                start_str = fields[0].split("-", 1)[0]
+                if bin_base is None and path_field == bin_abs:
+                    bin_base = int(start_str, 16)
+                if libc_base is None and path_field.rsplit("/", 1)[-1].startswith("libc.so"):
+                    libc_base = int(start_str, 16)
+                    libc_path = path_field
+            if bin_base is not None and (libc_base is not None or ld_path is None):
+                break
+            time.sleep(0.05)
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            pass
+    if bin_base is None and libc_base is None:
+        return None
+    return {"bin_base": bin_base, "libc_base": libc_base, "libc_path": libc_path}
 
 
 _SHT_NOTE = 7

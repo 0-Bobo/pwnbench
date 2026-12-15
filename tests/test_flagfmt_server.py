@@ -133,6 +133,8 @@ def autopwn_seam(monkeypatch):
             path=path,
             success=False,
             flag=None,
+            binary_flag=None,
+            binary_flag_reason="",
             strategy="",
             seconds=0.0,
             plans=[],

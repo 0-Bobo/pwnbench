@@ -1328,3 +1328,24 @@ return { html: document.getElementById('crypto-remote-view').innerHTML };
     )
     assert "&lt;img" in view["html"]
     assert "<img" not in view["html"]
+
+
+def test_subview_tabs_carry_active_and_aria_state_together() -> None:
+    view = run_ui(
+        """
+switchSubview('imports', 'imp');
+switchSubview('imports', 'exp');
+const buttons = [...document.querySelectorAll('#panel-imports .subnav button')];
+const active = document.querySelector('#panel-imports .subview.on');
+return {
+  subs: buttons.map(b => b.dataset.sub),
+  on: buttons.map(b => b.classList.contains('on')),
+  aria: buttons.map(b => b.getAttribute('aria-current')),
+  visible: active ? active.dataset.sub : null,
+};
+"""
+    )
+    assert view["subs"] == ["imp", "exp", "sym", "str", "sec"]
+    assert view["on"] == [False, True, False, False, False]
+    assert view["aria"] == [None, "true", None, None, None]
+    assert view["visible"] == "exp"

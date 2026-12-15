@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.1.0
+
+The p-code lifter is rewritten table-driven from committed Ghidra 12.2 dumps:
+99.218% per-instruction op-sequence agreement across 72 x86-64 ELF binaries
+(2,428,769 of 2,447,903 instructions). The residual 0.78% is itemized per
+mnemonic in ENGINEERING.md §7: REP string unrolls, LOCK read-modify-write,
+CPUID, x87 compare forms, SSE shuffles.
+
+The decompiler's coverage omit-list is gone: pcode.py, cfg.py, ssa_engine.py,
+emit_c.py and decompile_actions.py are measured, and the suite holds 100.00%
+of 20,755 statements (4,217 tests, 10 skips). A new differential harness
+(scripts/differential_pcode/) joins Ghidra and local output per address and
+reports per-mnemonic tables with mismatch examples; a fixture test pins ≥99%
+agreement on samples/keycheck with no Ghidra at test time.
+
+New autopwn corpus benchmark (ENGINEERING.md §8): 24 OpenECSC 2024 challenges
+from a pinned upstream manifest, typed outcomes, 60-second budgets. Result:
+2 solved, 16 no-flag with recorded attempt reasons, 5 out-of-scope, 1
+no-binary. The outcome distribution is stable across independent runs.
+
+Fixes: the ussd companion scan no longer crashes on heterogeneous RunCtx
+values; the ret2libc leak window is 2.5s so it survives full-suite load; the
+CyberChef CSP hash cache invalidates on mtime and size together, closing a
+flake from kernel timestamp granularity. SolveResult carries
+binary_flag/binary_flag_reason and the autopwn oracle defaults to the active
+flag format.
+
 ## 1.0.0
 
 First release.

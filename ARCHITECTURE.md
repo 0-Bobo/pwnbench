@@ -55,9 +55,9 @@ triage_web/                  the package (see §3)
   knowledge.py               static tables: vuln patterns, crypto/packer sigs, ATT&CK
   solvers.py                 generates + executes standalone exploit scripts (pwntools/z3/angr templates)
   config.py                  colour palette + visual constants
-  cfg.py pcode.py            EXPERIMENTAL Ghidra-style p-code decompiler pipeline,
-  ssa_engine.py emit_c.py      reachable from no HTTP route, omitted from coverage,
-  decompile_actions.py         only entered via engine.decompile_with_pcode (unused). See §4.
+  cfg.py pcode.py            Ghidra-style p-code decompiler pipeline, served by
+  ssa_engine.py emit_c.py      GET /api/disasm/decompile/pcode, inside the 100%
+  decompile_actions.py         coverage gate, pinned against Ghidra 12.2 dumps (see §4).
   autopwn/                   the accelerator (see §5)
 tests/                       pytest suite (see §6)
 samples/                     small purpose-built test binaries + their C source in samples/src/
@@ -129,11 +129,20 @@ Staged uploads use the same `_safe_staged_upload_path` boundary as `/api/load`.
 is a from-scratch, Ghidra-inspired decompiler (p-code IR, Cooper-Harvey-Kennedy
 dominance, Cytron SSA, an action/rule pass pipeline, structured C emission).
 
-**It is not wired to anything.** No HTTP route reaches it; the only entry point
-is `engine.decompile_with_pcode`, which nothing calls. It is listed in
-`[tool.coverage.run] omit` and `exclude_lines`. The shipped decompiler view uses
-a simpler path in `engine.py`. Drop these from the omit list once the pipeline is
-used and tested.
+The pipeline is served by `GET /api/disasm/decompile/pcode` (backed by
+`engine.decompile_with_pcode`) and sits inside the 100% coverage gate.
+`pcode.py` is table-driven: its register table and per-mnemonic op templates are
+generated artifacts, derived from Ghidra 12.2 x86-64 p-code dumps by
+`scripts/differential_pcode/gen_tables.py` and regenerated rather than
+hand-edited. `scripts/differential_pcode/` also holds the differential harness
+(`dump_ghidra_pcode.py`, `dump_local.py`, `compare.py`) that pins the lifter's
+op sequences against Ghidra's on real binaries; ENGINEERING.md §7 records the
+measured agreement and the residual mismatches.
+
+Two deliberate divergences from the shipped string-matching decompiler: the
+p-code pipeline translates every instruction (no `push rbp`/`mov rbp, rsp`
+frame-idiom elision), and an instruction outside the template table lifts to an
+explicit UNSUPPORTED op instead of producing nothing.
 
 ---
 
@@ -305,9 +314,9 @@ streams (the browser polls per request, not SSE).
 - `uv run pytest -q` (or `.venv/bin/python -m pytest -q`): 4,050 tests.
   The Linux run (2026-12-14) measured 100% coverage (18,696 statements). The
   gate is green.
-- `pyproject.toml` sets `fail_under = 100` for coverage, but with a large `omit`
-  list: the entire p-code pipeline (§4) **and every `strat_*.py`** plus
-  `capa_scan.py`. Only the autopwn *orchestration* layer (`runner`, `classify`,
+- `pyproject.toml` sets `fail_under = 100` for coverage, with a small `omit`
+  list: every `strat_*.py` plus `capa_scan.py` (the p-code pipeline left the
+  omit list when it was wired up, see §4). Only the autopwn *orchestration* layer (`runner`, `classify`,
   `registry`, `__init__`) is line-covered. The stated contract: the shipped web
   surface is 100%; the strategies are exercised end-to-end against `samples/`
   fixtures by the `tests/autopwn/` package but not line-counted (unicorn is unstable
@@ -382,8 +391,9 @@ streams (the browser polls per request, not SSE).
 
 ## 9. Gotchas / known divergences
 
-- The p-code decompiler pipeline is dead weight until it is wired up (§4);
-  the decompiler view does not use it.
+- The two decompilers disagree on frame idioms: the p-code pipeline (§4)
+  translates `push rbp`/`mov rbp, rsp` literally; the shipped decompiler elides
+  them. `decompile_with_pcode_demo` shows both outputs side by side.
 - capa needs the `capa-rules` submodule and `flare-capa`; without them
   `capa_scan` returns an empty capability set and strategy scoring silently falls
   back to static signals only.

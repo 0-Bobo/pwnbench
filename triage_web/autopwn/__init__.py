@@ -103,6 +103,32 @@ def _staged_dummy_flags(staged_dir: Path | None) -> frozenset[str]:
     return frozenset(values)
 
 
+def _binary_string_flag(
+    path: str | None,
+    flag_pattern: str | None,
+    exclude: frozenset[str] = frozenset(),
+) -> tuple[str, str] | None:
+    """Opt-in last resort: scan the original binary bytes for a flag-shaped
+    string when the run produced no capture (the remote may overwrite or
+    mask the flag while the real one still sits in rodata). Rides the single
+    static-strings scan pipeline; the hit lands on the dedicated
+    ``binary_flag`` field, never on the captured-flag fields. Staged dummy
+    values never count."""
+    if not path:
+        return None
+    from triage_web.autopwn.strat_static_strings import solve_static_strings
+
+    try:
+        res = solve_static_strings(path, flag_pattern=flag_pattern)
+    except Exception:
+        return None
+    if not res.ok or not res.flag or res.flag in exclude:
+        return None
+    if not _flag_accepted(res.flag, flag_pattern):
+        return None
+    return res.flag, res.reason
+
+
 __all__ = ["Attempt", "SolveResult", "recon", "solve"]
 
 
@@ -119,15 +145,20 @@ class SolveResult:
     stdout: str = ""
     notes: str = ""
     recon: dict = field(default_factory=dict)
+    binary_flag: str | None = None
+    binary_flag_reason: str = ""
 
     def summary(self) -> str:
         if self.success:
             conf = next((a.get("confidence") for a in reversed(self.attempts) if a.get("flag")), "") or "solved"
             return f"[+] {self.path}: {self.flag}  (via {self.strategy}, {conf}, {self.seconds:.1f}s)"
-        return (
+        out = (
             f"[-] {self.path}: no flag in {self.seconds:.1f}s, "
             f"{len(self.attempts)} strategies tried (recon + scaffold still in the report) - {self.notes}"
         )
+        if self.binary_flag:
+            out += f" - flag found in the binary: {self.binary_flag} (not produced by the run)"
+        return out
 
 
 def _record(result: SolveResult, context: str | None = None) -> None:
@@ -138,6 +169,7 @@ def _record(result: SolveResult, context: str | None = None) -> None:
         "context": context,
         "success": result.success,
         "flag": result.flag,
+        "binary_flag": result.binary_flag,
         "strategy": result.strategy,
         "seconds": result.seconds,
         "plan": [p.get("name") for p in result.plans],
@@ -299,6 +331,7 @@ def solve(
     server_cmd: str | None = None,
     args: list[str] | None = None,
     stdin: str = "",
+    find_binary_flag: bool = False,
 ) -> SolveResult:
     emit = on_event or (lambda _e: None)
     ctx = context or os.environ.get("TRIAGE_CTX")
@@ -341,7 +374,9 @@ def solve(
             plans = [StratPlan("remote_quiz", 95, "interactive remote service; play the quiz protocol")]
     emit({"kind": "plan", "plan": [asdict(p) for p in plans]})
 
-    def _finish(*, success, flag, strategy, attempts, proof="", stdout="") -> SolveResult:
+    def _finish(
+        *, success, flag, strategy, attempts, proof="", stdout="", binary_flag=None, binary_flag_reason=""
+    ) -> SolveResult:
         try:
             from triage_web.autopwn import runner as _runner_mod
 
@@ -365,6 +400,8 @@ def solve(
             proof=proof,
             stdout=stdout,
             recon=rec,
+            binary_flag=binary_flag,
+            binary_flag_reason=binary_flag_reason,
             notes=(
                 ""
                 if success
@@ -588,6 +625,31 @@ def solve(
             emit({"kind": "done", "result": asdict(res)})
             return res
 
+    # Opt-in binary scan: the run produced no flag, but the real flag may
+    # sit in the binary (the remote often overwrites it). Reported
+    # separately: success stays False, the captured-flag fields stay empty.
+    if find_binary_flag:
+        hit = _binary_string_flag(orig_path, flag_pattern, exclude=dummy_flags)
+        if hit is not None:
+            bin_flag, bin_reason = hit
+            emit(
+                {
+                    "kind": "binary_flag",
+                    "flag": bin_flag,
+                    "reason": bin_reason,
+                    "seconds": round(time.monotonic() - t0, 2),
+                }
+            )
+            res = _finish(
+                success=False,
+                flag=None,
+                strategy=None,
+                attempts=attempts,
+                binary_flag=bin_flag,
+                binary_flag_reason=bin_reason,
+            )
+            emit({"kind": "done", "result": asdict(res)})
+            return res
     res = _finish(success=False, flag=None, strategy=None, attempts=attempts)
     emit({"kind": "done", "result": asdict(res)})
     return res

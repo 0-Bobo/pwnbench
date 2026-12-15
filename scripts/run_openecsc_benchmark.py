@@ -6,6 +6,7 @@ import argparse
 import dataclasses
 import json
 import multiprocessing
+import os
 import queue
 import re
 import sys
@@ -23,10 +24,12 @@ from triage_web.autopwn.runner import (
     build_bundled_server_cmd,
     build_server_cmd,
     bundled_libc_identity,
+    measure_serve_bases,
     pick_port,
     prepare_local_sim_workdir,
     provide_service_binary,
     serve_service,
+    stage_serve_tree,
     synthesize_flag,
     target_kind,
 )
@@ -385,17 +388,35 @@ def _run_service_challenge(
 
     pair = _resolve_bundled_pair(challenge_dir)
     workdir = prepare_local_sim_workdir(flag_value)
+    staged = stage_serve_tree(
+        binary_path,
+        ld_path=pair["ld"] if pair is not None else None,
+        libdirs=pair["libdirs"] if pair is not None else None,
+    )
+    serve_binary = binary_path
+    serve_ld = pair["ld"] if pair is not None else None
+    serve_libdirs = pair["libdirs"] if pair is not None else None
+    companions = None
+    if staged is not None:
+        serve_binary = staged["binary"]
+        serve_ld = staged["ld"]
+        serve_libdirs = staged["libdirs"]
+        if staged["ld"] is not None and staged.get("libc"):
+            companions = {"libc": staged["libc"], "ld": staged["ld"], "libdirs": staged["libdirs"]}
+
+    serve_bases = measure_serve_bases(serve_binary, ld_path=serve_ld, libdirs=serve_libdirs)
+    if serve_bases is not None:
+        os.environ["APWN_SERVE_BASES"] = json.dumps(serve_bases)
+
     if pair is not None:
-        server_cmd = build_bundled_server_cmd(
-            binary_path, pair["ld"], pair["libdirs"], flag_value, port, workdir=workdir
-        )
+        server_cmd = build_bundled_server_cmd(serve_binary, serve_ld, serve_libdirs, flag_value, port, workdir=workdir)
         loader = "bundled"
-        companions = {"libc": pair["libc"], "ld": pair["ld"]}
-        bundled_libc = bundled_libc_identity(pair["libc"])
+        if companions is None:
+            companions = {"libc": pair["libc"], "ld": pair["ld"]}
+        bundled_libc = bundled_libc_identity(companions["libc"])
     else:
-        server_cmd = build_server_cmd(binary_path, flag_value, port, workdir=workdir)
+        server_cmd = build_server_cmd(serve_binary, flag_value, port, workdir=workdir)
         loader = "system"
-        companions = None
         bundled_libc = None
 
     def _stamp_served(result: ChallengeResult) -> ChallengeResult:
@@ -403,10 +424,12 @@ def _run_service_challenge(
         # post-probe outcome (solved / no-flag / false-positive / watchdog-None / crashed)
         # so an environmental kill stays distinguishable from a pre-probe out-of-scope row.
         result.serve = {
-            "binary": Path(binary_path).name,
+            "binary": Path(serve_binary).name,
             "loader": loader,
             "flag_source": "synthesized deploy FLAG (+ flag file workdir)",
         }
+        if staged is not None:
+            result.serve["staged"] = True
         result.bundled_used = loader == "bundled"
         result.bundled_libc = bundled_libc
         result.flag_shape_only = True if result.outcome == "solved" else None
@@ -414,14 +437,17 @@ def _run_service_challenge(
 
     pattern = combined_flag_pattern(flags_text)
     try:
-        result = run_with_watchdog(
-            _solve_wrapper_remote,
-            (binary_path, budget, pattern, "127.0.0.1", port, server_cmd, companions),
-            budget + WATCHDOG_BUFFER_S,
-        )
-    except WatchdogCrash as exc:
-        return _stamp_served(ChallengeResult(challenge, "crashed", 0.0, note=str(exc)))
-    return _stamp_served(classify(challenge, entry, result, flags_text))
+        try:
+            result = run_with_watchdog(
+                _solve_wrapper_remote,
+                (serve_binary, budget, pattern, "127.0.0.1", port, server_cmd, companions),
+                budget + WATCHDOG_BUFFER_S,
+            )
+        except WatchdogCrash as exc:
+            return _stamp_served(ChallengeResult(challenge, "crashed", 0.0, note=str(exc)))
+        return _stamp_served(classify(challenge, entry, result, flags_text))
+    finally:
+        os.environ.pop("APWN_SERVE_BASES", None)
 
 
 def run_one(challenge: str, corpus_dir: Path, budget: float) -> ChallengeResult:

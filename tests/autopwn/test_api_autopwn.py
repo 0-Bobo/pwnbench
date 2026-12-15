@@ -27,6 +27,7 @@ def test_api_autopwn_solve_forwards_strategy_and_budget(monkeypatch, autopwn_sam
         server_cmd=None,
         args=(),
         stdin="",
+        find_binary_flag=False,
     ):
         captured.update(path=path, only=only, budget_s=budget_s, use_capa=use_capa)
         return ap.SolveResult(path, True, "flag{routed}", "emulate", 0.1, proof="p")
@@ -55,6 +56,7 @@ def test_api_autopwn_no_flag_result_lists_attempts_and_notes(monkeypatch, autopw
         server_cmd=None,
         args=(),
         stdin="",
+        find_binary_flag=False,
     ):
         return ap.SolveResult(
             path,

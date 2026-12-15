@@ -71,6 +71,8 @@
       --cyan-dim: #4d7d9f;
       --blue: #6aa0c8;
       --violet: #9a8fc0;
+      --violet-soft: rgba(154, 143, 192, .12);
+      --ink: #0b0b0b;
       --green: #57b76a;
       --orange: #e8983a;
       --red: #e2635f;
@@ -114,7 +116,7 @@
 
     ::selection {
       background: rgba(244, 244, 244, .32);
-      color: #0b0b0b;
+      color: var(--ink);
     }
 
     ::-webkit-scrollbar {
@@ -602,6 +604,7 @@
     .subnav button {
       background: transparent;
       border: 1px solid transparent;
+      border-radius: var(--radius);
       color: var(--text-muted);
       font-size: var(--fs-md);
       font-weight: 600;
@@ -612,6 +615,7 @@
 
     .subnav button:hover {
       color: var(--text);
+      background: var(--hover-quiet);
       border-color: var(--border-bright);
     }
 
@@ -632,7 +636,7 @@
     .tb .btn.on:not(.btn-primary) {
       background: var(--accent);
       border-color: var(--accent);
-      color: #0b0b0b;
+      color: var(--ink);
     }
 
     .pad {
@@ -790,7 +794,7 @@
       padding: 11px 26px;
       border-radius: var(--radius);
       background: var(--accent);
-      color: #0b0b0b;
+      color: var(--ink);
       border: 1px solid var(--accent);
       cursor: pointer;
       transition: background .1s;
@@ -1020,7 +1024,32 @@
       line-height: 1.6;
     }
 
+    #panel-auto .binflagbox {
+      font-family: var(--font-mono);
+      background-color: var(--bg2);
+      border: 1px solid var(--cyan-dim);
+      border-left: 3px solid var(--cyan);
+      color: var(--cyan);
+      padding: 12px 16px;
+      border-radius: var(--radius);
+    }
+
+    #panel-auto .binflagbox-head {
+      font-family: var(--font-sans);
+      font-size: var(--fs-md);
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    #panel-auto .binflagbox-flag {
+      font-size: var(--fs-lg);
+      font-weight: 600;
+      word-break: break-all;
+      cursor: pointer;
+    }
+
     #panel-auto .att {
+      font-family: var(--font-mono);
       font-size: var(--fs-sm);
       padding: 5px 14px;
       border-bottom: 1px solid var(--border);
@@ -1519,7 +1548,7 @@
     .btn-primary {
       background: var(--accent);
       border-color: var(--accent);
-      color: #0b0b0b;
+      color: var(--ink);
       font-weight: 600;
     }
 
@@ -2292,7 +2321,7 @@
     .about-keys kbd {
       background: var(--surface);
       border: 1px solid var(--border-bright);
-      border-radius: 3px;
+      border-radius: var(--radius);
       padding: 1px 6px;
       color: var(--text);
       font-size: var(--fs-sm);
@@ -2808,6 +2837,10 @@
                   aria-label="Program arguments for the binary, leave blank for none">
                 <input id="auto-stdin" placeholder="Fixed stdin text, e.g. AAAABBBB (optional)" style="width:100%"
                   aria-label="Fixed stdin text to feed the binary, leave blank for none">
+                <label class="check"
+                  style="display:flex;gap:8px;align-items:center;font-size:var(--fs-sm);color:var(--text-dim);cursor:pointer">
+                  <input type="checkbox" id="auto-find-binary">
+                  If the run finds no flag, search the binary for one</label>
               </div>
               <div style="display:flex;gap:8px;align-items:center">
                 <button class="bigbtn" id="auto-btn" onclick="runAutoSolve()">Run autopwn</button>
@@ -2820,10 +2853,14 @@
                 <div class="noflagbox-head"></div>
                 <ul id="auto-noflag-list"></ul>
               </div>
+              <div id="auto-binary-flag" class="binflagbox" style="display:none">
+                <div class="binflagbox-head"></div>
+                <div class="binflagbox-flag" tabindex="0" onclick="copyText(this.textContent, this)"></div>
+              </div>
               <button class="btn" id="auto-writeup-btn" style="display:none" onclick="saveWriteup()">Save
                 writeup</button>
             </div>
-            <div id="auto-plan" style="padding:0 26px 8px;font-size:var(--fs-sm);color:var(--text-muted);white-space:pre-wrap">
+            <div id="auto-plan" style="padding:0 26px 8px;font-size:var(--fs-sm);color:var(--text-muted);white-space:pre-wrap;font-family:var(--font-mono)">
             </div>
             <div id="auto-attempts"></div>
             <div class="term" id="auto-proof-term" style="display:none;margin:8px 26px;max-height:44vh">
@@ -3573,7 +3610,11 @@
     function switchSubview(panel, name) {
       const p = document.getElementById('panel-' + panel);
       p.querySelectorAll('.subview').forEach(v => v.classList.toggle('on', v.dataset.sub === name));
-      p.querySelectorAll('.subnav button').forEach(b => b.classList.toggle('on', b.dataset.sub === name));
+      p.querySelectorAll('.subnav button').forEach(b => {
+        const on = b.dataset.sub === name;
+        b.classList.toggle('on', on);
+        if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      });
       const hook = SUB_ONSHOW[panel + ':' + name];
       if (hook) hook();
     }
@@ -3643,6 +3684,15 @@ function onShowAuto() { }
       fetch('/api/autopwn/cancel', { method: 'POST' }).catch(() => { });
     }
 
+    function showBinaryFlag(flag, reason) {
+      const box = document.getElementById('auto-binary-flag');
+      box.querySelector('.binflagbox-head').textContent =
+        'Flag found in the binary, the run did not produce it' +
+        (reason ? ', ' + reason : '') + '. Click to copy:';
+      box.querySelector('.binflagbox-flag').textContent = flag;
+      box.style.display = '';
+    }
+
     function runAutoSolve() {
       if (!loaded) { toast('Load a binary first', 'error'); return; }
       const btn = document.getElementById('auto-btn');
@@ -3676,10 +3726,12 @@ function onShowAuto() { }
       const argsQuery = argsRaw ? `&args=${encodeURIComponent(argsRaw)}` : '';
       const stdinRaw = document.getElementById('auto-stdin').value || '';
       const stdinQuery = stdinRaw ? `&stdin=${encodeURIComponent(stdinRaw)}` : '';
+      const binFlagQuery = document.getElementById('auto-find-binary').checked ? '&find_binary_flag=1' : '';
       if (_autoStream) { _autoStream.close(); _autoStream = null; }
       btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Working…';
       flagEl.style.display = 'none'; document.getElementById('auto-proof-term').style.display = 'none'; attemptsEl.innerHTML = ''; planEl.textContent = '';
       document.getElementById('auto-noflag').style.display = 'none'; document.getElementById('auto-noflag-list').innerHTML = '';
+      document.getElementById('auto-binary-flag').style.display = 'none';
       document.getElementById('auto-writeup-btn').style.display = 'none'; _lastAutoResult = null;
       document.getElementById('auto-writeup-term').style.display = 'none'; document.getElementById('auto-writeup-preview').textContent = ''; _lastWriteupMarkdown = null;
       statusEl.textContent = 'Starting recon…';
@@ -3694,7 +3746,7 @@ function onShowAuto() { }
         if (_autoStream) { _autoStream.close(); _autoStream = null; }
       };
 
-      const es = new EventSource(`/api/autopwn/stream?budget_s=${budgetS}&use_capa=true${targetQuery}${flagQuery}${argsQuery}${stdinQuery}`);
+      const es = new EventSource(`/api/autopwn/stream?budget_s=${budgetS}&use_capa=true${targetQuery}${flagQuery}${argsQuery}${stdinQuery}${binFlagQuery}`);
       _autoStream = es;
       _autoCancelled = false;
       document.getElementById('auto-cancel-btn').style.display = '';
@@ -3713,7 +3765,7 @@ function onShowAuto() { }
             (capaN ? '\ncapa: ' + capaN + ' capabilities (' + (rc.capa || []).slice(0, 6).join(', ') + (capaN > 6 ? ', …' : '') + ')' : '')
             : '';
         } else if (ev.kind === 'plan') {
-          const names = (ev.plan || []).map(p => p.name + '(' + p.score + ')').join('  →  ');
+          const names = (ev.plan || []).map(p => p.name + '(' + p.score + ')').join(' → ');
           planEl.textContent += (planEl.textContent ? '\n' : '') + 'Plan: ' + (names || '(no strategy applies)');
           statusEl.textContent = 'Running ' + (ev.plan || []).length + ' strateg' + ((ev.plan || []).length === 1 ? 'y' : 'ies') + '…';
         } else if (ev.kind === 'strategy_start') {
@@ -3729,6 +3781,9 @@ function onShowAuto() { }
           div.innerHTML = '<span class="' + (ev.ok ? 'ok' : 'no') + '">' + (ev.ok ? '✓' : '✗') + ' ' + esc(ev.name) + '</span>' +
             '<span class="msg">' + esc((ev.detail || '').slice(0, 260)) + '</span>' +
             '<span class="t">' + (ev.seconds || 0).toFixed(1) + 's</span>';
+        } else if (ev.kind === 'binary_flag') {
+          statusEl.textContent = 'No captured flag yet; the binary carries one';
+          showBinaryFlag(ev.flag, ev.reason || '');
         } else if (ev.kind === 'cancelled') {
           _autoCancelled = true;
           statusEl.textContent = 'Cancelling…';
@@ -3744,6 +3799,11 @@ function onShowAuto() { }
           } else if (_autoCancelled) {
             statusEl.textContent = 'Cancelled after ' + (d.seconds || 0) + 's.';
             toast('Autopwn cancelled', 'error');
+            previewWriteup(d);
+          } else if (d.binary_flag) {
+            statusEl.innerHTML = 'No captured flag in ' + (d.seconds || 0) + 's. The binary carries the flag';
+            showBinaryFlag(d.binary_flag, d.binary_flag_reason || '');
+            document.getElementById('auto-writeup-btn').style.display = '';
             previewWriteup(d);
           } else {
             statusEl.textContent = 'No flag in ' + (d.seconds || 0) + 's.';
@@ -6475,7 +6535,7 @@ function onShowAuto() { }
 
           if (stackVars.length) {
             varsEl.innerHTML = stackVars.map(v =>
-              '<span title="' + esc(v.name) + ' offset=' + v.offset + '" style="background:rgba(189,147,249,.1);color:rgba(189,147,249,.9);padding:1px 5px;border-radius:3px">' +
+              '<span title="' + esc(v.name) + ' offset=' + v.offset + '" style="background:var(--violet-soft);color:var(--violet);padding:1px 5px;border-radius:var(--radius)">' +
               esc(v.suggested !== v.name ? v.suggested + ' (' + v.name + ')' : v.name) +
               '</span>'
             ).join('');
@@ -6483,7 +6543,7 @@ function onShowAuto() { }
             varsEl.innerHTML = '<span style="color:var(--text-muted)">none</span>';
           }
 
-          const blockColors = ['rgba(96,165,250,.04)', 'rgba(189,147,249,.04)', 'rgba(106,135,89,.04)', 'rgba(214,157,133,.04)'];
+          const blockColors = ['rgba(106,160,200,.04)', 'rgba(154,143,192,.04)', 'rgba(87,183,106,.04)', 'rgba(232,152,58,.04)'];
           const blockMap = {};
           blocks.forEach((b, i) => {
             if (b.length >= 2) {
@@ -6508,7 +6568,7 @@ function onShowAuto() { }
                 v.accesses && v.accesses.some(a => a.at === addr)
               );
               const varNote = usedVars.length
-                ? usedVars.map(v => '<span style="color:rgba(189,147,249,.9)">' + esc(v.suggested !== v.name ? v.suggested : v.name) + '</span>').join(', ')
+                ? usedVars.map(v => '<span style="color:var(--violet)">' + esc(v.suggested !== v.name ? v.suggested : v.name) + '</span>').join(', ')
                 : '';
               return '<tr style="background:' + bkg + '">' +
                 '<td style="padding:1px 8px;color:var(--blue)">' + addrToHex(addr) + '</td>' +
@@ -6518,7 +6578,7 @@ function onShowAuto() { }
                 '</td>' +
                 '<td style="padding:1px 8px;font-size:var(--fs-sm)">' +
                 (vulnCall ? '<span style="color:var(--red)">\u25B6 ' + esc(vulnCall.name) + '</span>' : '') +
-                (varNote ? '<span style="color:rgba(189,147,249,.9);margin-left:4px">\u2190 ' + varNote + '</span>' : '') +
+                (varNote ? '<span style="color:var(--violet);margin-left:4px">\u2190 ' + varNote + '</span>' : '') +
                 '</td>' +
                 '</tr>';
             }).join('') +

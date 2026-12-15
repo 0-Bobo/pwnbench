@@ -420,6 +420,12 @@ def is_pcap(path: str) -> bool:
     return _head(path) in PCAP_MAGICS
 
 
+def _path_values(companions: dict[str, object]) -> list[str]:
+    """Companion values are heterogeneous (path strings plus structured
+    entries such as the libdirs list); only path strings are file candidates."""
+    return [v for v in companions.values() if isinstance(v, str)]
+
+
 def dex_candidate(path: str) -> bool:
     """Cheap plan-time check: raw DEX magic or zip (APK) magic. The run does
     the honest verification (classes*.dex sentinel + table rows)."""
@@ -431,8 +437,9 @@ def plan_score(view: StaticView) -> tuple[int, str] | None:
     """(score, why) when the target/companions pair a pcap with an APK/DEX."""
     target_pcap = bool(view.path) and is_pcap(view.path)
     target_dex = bool(view.path) and dex_candidate(view.path)
-    comp_pcap = [p for p in view.companions.values() if is_pcap(p)]
-    comp_dex = [p for p in view.companions.values() if dex_candidate(p)]
+    paths = _path_values(view.companions)
+    comp_pcap = [p for p in paths if is_pcap(p)]
+    comp_dex = [p for p in paths if dex_candidate(p)]
     if target_pcap and comp_dex:
         return _USSD_SCORE, (
             f"pcap target with APK/DEX companion {Path(comp_dex[0]).name}: offline "
@@ -449,12 +456,14 @@ def plan_score(view: StaticView) -> tuple[int, str] | None:
 def run_ussd_channel(ctx: RunCtx) -> Attempt:
     started = time.monotonic()
     pcap = (
-        ctx.path if ctx.path and is_pcap(ctx.path) else next((p for p in ctx.companions.values() if is_pcap(p)), None)
+        ctx.path
+        if ctx.path and is_pcap(ctx.path)
+        else next((p for p in _path_values(ctx.companions) if is_pcap(p)), None)
     )
     dex = (
         ctx.path
         if ctx.path and dex_candidate(ctx.path)
-        else next((p for p in ctx.companions.values() if dex_candidate(p)), None)
+        else next((p for p in _path_values(ctx.companions) if dex_candidate(p)), None)
     )
     if pcap is None or dex is None:
         return Attempt(

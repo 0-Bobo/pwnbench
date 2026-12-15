@@ -199,7 +199,7 @@ def test_build_bundled_server_cmd_composes_quoted_loader_wrapper():
     # span keeps the loader invocation one bash word and the sh-level
     # single-quoted fragments survive both layers (the old sh -c EXEC wrapper
     # reached sh with literal quote chars and died silently; live-verified)
-    inner = "exec {} --library-path {} {}".format(
+    inner = ("exec " + runner._NO_ASLR_PREFIX + " {} --library-path {} {}").format(
         runner._sh_quote(rp("/srv/ld-linux-x86-64.so.2")),
         runner._sh_quote(rp("/srv/libs") + ":" + rp("/srv/more")),
         runner._sh_quote(rp("/srv/chall")),
@@ -221,6 +221,8 @@ def test_build_bundled_server_cmd_no_chdir_without_workdir():
     assert "--library-path " + runner._sh_quote(rp("/srv/libs")) in cmd
     inner = (
         "exec "
+        + runner._NO_ASLR_PREFIX
+        + " "
         + runner._sh_quote(rp("/srv/ld.so"))
         + " --library-path "
         + runner._sh_quote(rp("/srv/libs"))
@@ -494,7 +496,7 @@ def test_build_server_cmd_quotes_values():
     cmd = runner.build_server_cmd(binary_path, "FLAG{a&b}", 4444)
     assert "socat" in cmd
     assert "TCP-LISTEN:4444,bind=127.0.0.1,reuseaddr,fork" in cmd
-    assert "EXEC:" in cmd
+    assert 'SHELL:"exec ' + runner._NO_ASLR_PREFIX in cmd
     assert runner._sh_quote(str(Path(binary_path).resolve())) in cmd
     assert runner._sh_quote("FLAG{a&b}") in cmd
 

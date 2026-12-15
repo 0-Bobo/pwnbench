@@ -1220,6 +1220,12 @@ def test_resolve_remote_accepts_a_safe_host(monkeypatch) -> None:
     assert server._resolve_remote("chall.ctf.it", "1337") == (("chall.ctf.it", 1337), None)
 
 
+def runner_prefix() -> str:
+    from triage_web.autopwn import runner
+
+    return runner._NO_ASLR_PREFIX
+
+
 def test_resolve_remote_local_wraps_a_stdio_binary_with_socat(autopwn_samples, monkeypatch) -> None:
     class FakeSession:
         path = str(autopwn_samples["ret2win"])
@@ -1229,7 +1235,7 @@ def test_resolve_remote_local_wraps_a_stdio_binary_with_socat(autopwn_samples, m
     remote, server_cmd = server._resolve_remote("local", None)
     assert remote[0] == "127.0.0.1"
     assert "socat" in server_cmd
-    assert "EXEC:" in server_cmd
+    assert 'SHELL:"exec ' + runner_prefix() in server_cmd
 
 
 def test_resolve_remote_local_execs_a_self_listening_binary_directly(autopwn_samples, monkeypatch) -> None:
