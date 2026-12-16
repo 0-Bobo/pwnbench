@@ -135,6 +135,13 @@ class Element {
     return s[s.indexOf(this) + 1] || null;
   }
   appendChild(c) { c.parentNode = this; this.childNodes.push(c); return c; }
+  get firstChild() { return this.childNodes[0] || null; }
+  removeChild(c) {
+    const i = this.childNodes.indexOf(c);
+    if (i >= 0) this.childNodes.splice(i, 1);
+    c.parentNode = null;
+    return c;
+  }
   get textContent() { return this.childNodes.map((c) => (c instanceof Element ? c.textContent : c.text)).join(''); }
   set textContent(v) { this.childNodes = [{ text: String(v) }]; this._html = encode(v); }
   get innerHTML() { return this._html ?? ''; }

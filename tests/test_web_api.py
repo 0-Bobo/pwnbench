@@ -182,7 +182,11 @@ def test_index_has_accessible_labels_on_icon_only_controls() -> None:
     # Global flag format box: +2 (recent formats select, format input) - 65 -> 67.
     # APK contents view: +1 (the DEX class search input) - 67 -> 68, same
     # change that added the search box to the archive panel's apk branch.
-    assert resp.text.count('aria-label="') == 68
+    # Memviz telemetry rework: +6 net (the old panel's three icon-only labels
+    # and the trace sidebar entry stay; the playhead adds start/stop/play/
+    # step-back/step-forward/speed/ring-depth/live-edge/table-mode and keeps
+    # close-inspector) - 68 -> 74.
+    assert resp.text.count('aria-label="') == 74
     labels = (
         "Autopwn",
         "Overview",
@@ -227,6 +231,17 @@ def test_index_has_accessible_labels_on_icon_only_controls() -> None:
         "Memory Trace",
         "Toggle 2D list view",
         "Close inspector",
+        # Memviz telemetry rework: the playhead transport (Start/Stop carry
+        # visible text; play, stepping, speed, ring depth, the live-edge jump
+        # and the scrub input itself are icon-only) plus the tables-mode
+        # toggle.
+        "Play or pause snapshot replay",
+        "Step one snapshot back",
+        "Step one snapshot forward",
+        "Replay speed",
+        "Snapshot ring depth",
+        "Jump playhead to the live edge",
+        "Trace snapshot timeline",
         # Network panel (30-04): the sidebar panel button and the one
         # icon-only in-panel control (Extract/Load are text links).
         "Network",
@@ -379,48 +394,56 @@ def test_index_memviz_panel_wires_the_trace_frontend() -> None:
     # The Memory Map panel joins the sidebar/panel system (auto-wired by the
     # unmodified activatePanel via the window.onShowMemviz hook: module-scope
     # code assigns its entry point onto window because inline module scope is
-    # isolated from the classic script).
+    # isolated from the classic script). The telemetry rework made it a
+    # single-canvas bench driven by the SSE feed with one playhead that
+    # scrubs recorded snapshots and tails the live stream; the old WebGL
+    # probe and its hand-rebound three.js namespace are gone.
     assert 'data-panel="memviz"' in text
     assert 'id="panel-memviz"' in text
     assert "window.onShowMemviz" in text
-    assert "'/api/trace/stream'" in text
-    assert "renderMemviz2D" in text
-    assert "getContext('webgl2')" in text
+    assert "'/api/trace/stream?max_snapshots='" in text
+    assert 'id="memviz-canvas"' in text
+    assert "getContext('2d')" in text
+    assert "getContext('webgl" not in text
+    assert "THREE" not in text
     assert "Start trace" in text
     assert "Stop trace" in text
+    assert 'id="memviz-timeline"' in text
+    assert 'id="memviz-play"' in text
     # Empty states are explicit placeholders, never a blank frame (A-29-9).
     assert "No trace yet. Press Start trace." in text
-    assert "no heap allocations recorded" in text
+    assert "No snapshot. Press Start trace." in text
 
 
-def test_index_vendors_three_inline_without_a_cdn() -> None:
+def test_index_vendors_no_third_party_scripts() -> None:
     resp = TestClient(server.app).get("/")
     text = resp.text
-    # three@0.160.0 build/three.module.min.js is vendored INLINE (670,681 bytes
-    # fetched byte-exact, MIT license header kept verbatim, version marker
-    # const t="160"): the script analogue of the embedded-font precedent: one
-    # inline module block, no CDN, no external script tags of any kind.
+    # The memviz telemetry rework removed the inline three.js vendor block
+    # (670,681 bytes, MIT license header): the replay path is a single 2D
+    # canvas, so the page ships zero third-party script bytes and exactly
+    # one first-party module block, still with no CDN and no external
+    # script tags of any kind.
     assert text.count("<script src=") == 0
     assert text.count('<script type="module">') == 1
-    assert "Copyright 2010-2023 Three.js Authors" in text
-    assert "SPDX-License-Identifier: MIT" in text
-    assert 'const t="160"' in text
+    assert "THREE" not in text
+    assert "Copyright 2010-2023 Three.js Authors" not in text
 
 
 def test_index_memviz_module_renders_target_strings_escaped() -> None:
     resp = TestClient(server.app).get("/")
     text = resp.text
-    # Target-derived strings in the memviz module (frame names, region paths,
-    # inspector path/values) cross the esc()/escAttr() boundary like every
-    # other target-derived cell: extends the escape-pin shapes above.
+    # Target-derived strings in the memviz module (frame names, region
+    # paths, heap tags, inspector addresses) cross the mvEsc() boundary at
+    # every innerHTML sink, like every other target-derived cell.
     start = text.index('<script type="module">')
     body = text[start : text.index("</script>", start)]
-    # Positive pairs: the 2D frame-name cell, the 2D region-path cell, the
-    # inspector region path, and the inspector hex addresses.
-    assert "'<tr><td>' + esc(f.name) + '</td>" in body
-    assert "esc(r.path || 'anon')" in body
-    assert "'<br>region: <b>' + esc(reg.path || 'anon') + '</b>'" in body
-    assert "escAttr(s.lo" in body
+    # Positive pairs: the tables-mode frame-name cell, the tables-mode
+    # region-path cell, the inspector region path, and the inspector heap
+    # addresses.
+    assert "'<tr><td>' + mvEsc(f.name || '(unknown)')" in body
+    assert "mvEsc(r.path || '')" in body
+    assert "(r.path ? mvEsc(r.path) : 'anonymous')" in body
+    assert "mvEsc(mvHex2(r.lo))" in body
     # Negative pairs: no raw innerHTML concatenation of snapshot fields.
     assert "+ MV.latest" not in body
     assert "+ f.name +" not in body

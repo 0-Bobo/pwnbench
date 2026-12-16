@@ -2613,6 +2613,7 @@ def api_trace_stream(
     import queue
     import threading
 
+    from triage_web import traceview
     from triage_web.autopwn.runner import target_kind
     from triage_web.autopwn.tracer import TraceAdapter, gdb_probe
 
@@ -2647,10 +2648,13 @@ def api_trace_stream(
         events.put(_DONE)
 
     sent_seqs: set = set()
+    # One annotator across BOTH forward paths: the flush loop must diff against
+    # the last live-sent snapshot, not against its own predecessor only.
+    annotator = traceview.DeltaAnnotator()
 
     def _on_event(ev):
         sent_seqs.add(ev.get("seq"))
-        events.put({"kind": "snapshot", "snapshot": ev})
+        events.put({"kind": "snapshot", "snapshot": annotator.annotate(ev)})
 
     def _run():
         try:
@@ -2676,7 +2680,7 @@ def api_trace_stream(
             for snapshot in result.events:
                 if snapshot.get("seq") in sent_seqs:
                     continue
-                events.put({"kind": "snapshot", "snapshot": snapshot})
+                events.put({"kind": "snapshot", "snapshot": annotator.annotate(snapshot)})
                 candidates = answer_map.get(snapshot["seq"])
                 if candidates:
                     events.put({"kind": "answers", "seq": snapshot["seq"], "candidates": candidates})
