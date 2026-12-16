@@ -7,8 +7,8 @@ chose to analyze. It is **not** a multi-tenant service, and it does not try
 to be safe against anyone but the analyst sitting at the keyboard. Concretely:
 
 - `/api/load` will open any local path the server process can read,
-  including a `path=` form field pointing anywhere on disk, not just an
-  uploaded file.
+  including a `path=` form field pointing anywhere on disk, uploaded
+  file or not.
 - `/api/solver/execute` runs the generated (or edited) exploit script as a
   real Python subprocess with the server's own privileges. This is the
   point of the tool: it is not a sandbox escape, it is the documented

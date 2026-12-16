@@ -6,15 +6,15 @@ usage; [`ARCHITECTURE.md`](ARCHITECTURE.md) covers internals.
 ## What this is, in one paragraph
 
 Pwnbench is a local, single-user web app for CTF reverse-engineering and pwn.
-You load an ELF/PE and get the static analysis a human would normally
-assemble by hand across several tools (disassembly, a pseudo-C decompiler,
-ROP gadgets, protections, entropy/packer checks, capa capabilities,
-vulnerability hints) in one browser tab. Two panels do not need a binary at all:
-Network (pcap/pcapng forensics) and Crypto (classify and attack a CTF crypto
-handout, plus a 93-tool manual toolkit). On top of that, `autopwn` is a
+Load an ELF/PE and the static analysis arrives in one browser tab:
+disassembly, a pseudo-C decompiler, ROP gadgets, protections, entropy and
+packer checks, capa capabilities, vulnerability hints. It is the set a human
+normally assembles by hand across several tools. Two panels do not need a
+binary at all: Network (pcap/pcapng forensics) and Crypto (classify and attack
+a CTF crypto handout, plus a 93-tool manual toolkit). `autopwn` is a
 ranked-strategy auto-solver: it classifies the binary, picks and runs the
 strategies most likely to work (keygen constant-compare, self-modifying-code
-unwrap, format-string leak, ret2win, a z3/angr fallback, ...), and hands back
+unwrap, format-string leak, ret2win, a z3/angr fallback), and hands back
 either a flag or a runnable exploit skeleton with real recovered parameters.
 
 ## The mental model

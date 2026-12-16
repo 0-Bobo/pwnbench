@@ -6,7 +6,7 @@ cross-references, ROP gadgets, vulnerability hints, capa capabilities, and an
 priority order. Two panels need no target: Network (pcap/pcapng forensics) and
 Crypto (CTF crypto handouts).
 
-The orientation map for picking the repo up cold; read it after the README. For *what changed when*, read [`CHANGELOG.md`](CHANGELOG.md).
+This is the orientation map for picking the repo up cold; read it after the README. For *what changed when*, read [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
@@ -399,7 +399,7 @@ streams (the browser polls per request, not SSE).
   back to static signals only.
 - Sandbox: `runner` wraps execution in `bwrap` or `unshare`. Refusing to run
   without one is the default; on a host without either, set
-  `TRIAGE_SANDBOX=off` to run unsandboxed anyway (`=strict` is just an
+  `TRIAGE_SANDBOX=off` to run unsandboxed anyway (`=strict` is an
   alias of the default, kept for back-compat).
 - Telemetry is best-effort and silent on failure. Every `solve()` appends a
   JSONL row to `$TRIAGE_RESULTS` or `~/.triage/results.jsonl`.

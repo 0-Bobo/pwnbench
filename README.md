@@ -7,19 +7,20 @@
 ![Coverage 100%](https://img.shields.io/badge/coverage-100%25-green)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
 
-A local CTF workbench for binary analysis, autopwn, packet captures and crypto
-challenges. Load an ELF or PE in the browser and get disassembly, a pseudo-C
-decompiler, cross-references, ROP gadgets, entropy and packer checks,
-[capa](https://github.com/mandiant/capa) capabilities, and vulnerability hints.
+Pwnbench is a local CTF workbench for binary analysis, autopwn, packet
+captures and crypto challenges. Point it at an ELF or PE; it returns
+disassembly, a pseudo-C decompiler, cross-references, ROP gadgets, entropy
+and packer checks, [capa](https://github.com/mandiant/capa) capabilities,
+and vulnerability hints, in one browser tab.
 
-The Network panel (pcap/pcapng forensics) and the Crypto panel (classifying and
-attacking CTF crypto handouts) work without a binary. Both are described below.
+The Network panel reads pcap/pcapng captures. The Crypto panel classifies and
+attacks CTF crypto handouts. Neither needs a binary.
 
-It also has `autopwn`: point it at a target and it classifies the binary, ranks
-a handful of solver strategies, and prints their recovered parameters (win
-address, overflow offset, decoded self-modifying code, the compare constant, and
-so on) plus a runnable exploit skeleton. It solves simple challenges on its own.
-For harder ones it reports the ranked plan and the recovered parameters.
+`autopwn` is the auto-solver: point it at a target and it classifies the
+binary, ranks solver strategies, and prints their recovered parameters (win
+address, overflow offset, decoded self-modifying code, the compare constant)
+plus a runnable exploit skeleton. It solves simple challenges on its own. For
+harder ones it reports the ranked plan.
 
 The UI is a single `index.html` (markup, inline JS, inline styles, embedded fonts), no build step, no bundler.
 
