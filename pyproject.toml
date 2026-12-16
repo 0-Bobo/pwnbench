@@ -1,6 +1,6 @@
 [project]
 name = "triage"
-version = "1.1.0"
+version = "1.1.1"
 description = "Local CTF workbench for binary analysis, autopwn, packet captures and crypto challenges"
 readme = "README.md"
 license = { text = "MIT" }

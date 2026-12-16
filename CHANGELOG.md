@@ -14,6 +14,17 @@ Also in 1.1.1: the Status panel installs Triton through `triton-library`
 name), and `py7zr`, `cryptography` and `bcrypt` get Install buttons. Missing
 `tshark`/`editcap` rows now carry their apt hint next to the Missing badge.
 
+The archive view parses APK contents (manifest fields, dex header, v1
+signing) and degrades honestly when a member is not real APK data: unknown
+fields read "not present", malformed structures carry their reason. The
+autopwn plan flow renders as styled tokens instead of one text line.
+Unloading a binary cancels an in-flight capa analysis instead of letting it
+finish into a dead session. The autopwn flag policy gates the hunt: runs
+that cannot reach a flag finish with a typed no-flag outcome, and a remote
+session replays ret2win end to end. A new Memory Trace tab replays recorded
+gdb snapshots on a single-canvas timeline with playhead scrubbing and LIVE
+follow.
+
 ## 1.1.0
 
 The p-code lifter is rewritten table-driven from committed Ghidra 12.2 dumps:
