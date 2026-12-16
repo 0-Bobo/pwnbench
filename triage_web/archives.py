@@ -133,7 +133,11 @@ class UnsafeArchiveError(ValueError):
 
 @dataclass
 class ArchiveMember:
-    """One entry of an inspected archive (the JSON member model)."""
+    """One entry of an inspected archive (the JSON member model).
+
+    ``compressed_size``/``compress_type`` are zip-only extras (the on-disk
+    size and the method name) so a plain zip listing shows more than bare
+    names; None for every other construction site."""
 
     path: str
     size: int
@@ -145,6 +149,8 @@ class ArchiveMember:
     refuse_reason: str | None = None
     depth: int = 0
     children: list = field(default_factory=list)
+    compressed_size: int | None = None
+    compress_type: str | None = None
 
 
 @dataclass
@@ -270,6 +276,14 @@ def _zip_link_reason(info: zipfile.ZipInfo) -> str | None:
     if (info.external_attr >> 16) & _S_IFMT == _S_IFLNK:
         return "symlink member refused"
     return "non-regular member refused"
+
+
+_ZIP_METHODS = {
+    zipfile.ZIP_STORED: "stored",
+    zipfile.ZIP_DEFLATED: "deflate",
+    zipfile.ZIP_BZIP2: "bzip2",
+    zipfile.ZIP_LZMA: "lzma",
+}
 
 
 def _zip_member_reason(info: zipfile.ZipInfo) -> str | None:
@@ -423,6 +437,8 @@ def _inspect_zip(
                         refuse_reason=reason,
                         depth=depth,
                         children=children,
+                        compressed_size=None if info.is_dir() else info.compress_size,
+                        compress_type=_ZIP_METHODS.get(info.compress_type, str(info.compress_type)),
                     )
                 )
             apk_info: apk.ApkInfo | None = None
@@ -438,7 +454,25 @@ def _inspect_zip(
                     except Exception:
                         return None
 
-                apk_info = apk.build_apk_info(read_apk_member, member_names)
+                if isinstance(source, io.BytesIO):
+                    stream = source
+
+                    def read_raw_span(offset: int, length: int) -> bytes:
+                        stream.seek(offset)
+                        return stream.read(length)
+
+                    pos = stream.tell()
+                    file_size = stream.seek(0, io.SEEK_END)
+                    stream.seek(pos)
+                else:
+
+                    def read_raw_span(offset: int, length: int) -> bytes:
+                        with open(source, "rb") as raw_fh:
+                            raw_fh.seek(offset)
+                            return raw_fh.read(length)
+
+                    file_size = os.path.getsize(source)
+                apk_info = apk.build_apk_info(read_apk_member, member_names, read_raw_span, file_size)
             files = sum(1 for m in members if not m.is_dir)
             return ArchiveTree(
                 filename=name,

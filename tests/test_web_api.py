@@ -180,7 +180,9 @@ def test_index_has_accessible_labels_on_icon_only_controls() -> None:
     # Binwalk panel: +1 (the sidebar button; Scan and Carve carry text) - 61 -> 62.
     # Autopwn SSE panel: +3 (cancel button, budget, stdin) - 62 -> 65.
     # Global flag format box: +2 (recent formats select, format input) - 65 -> 67.
-    assert resp.text.count('aria-label="') == 67
+    # APK contents view: +1 (the DEX class search input) - 67 -> 68, same
+    # change that added the search box to the archive panel's apk branch.
+    assert resp.text.count('aria-label="') == 68
     labels = (
         "Autopwn",
         "Overview",

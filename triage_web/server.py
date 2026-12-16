@@ -712,6 +712,24 @@ def api_archive_extract(archive_id: str = Form(...), member: str = Form(...)):
     return {"status": "ok", "path": staged, "filename": os.path.basename(staged), "kind": match.kind}
 
 
+@app.post("/api/apk/info")
+def api_apk_info(archive_id: str = Form(...)):
+    """Return the parsed APK enrichment for a previously inspected archive.
+
+    The client names the archive by registry id (same contract as the
+    archive routes): no filesystem path parameter exists. Non-APK kinds
+    degrade to a 400 with an install-hint-style message (never a 500),
+    mirroring the /api/archive/* error shape.
+    """
+    try:
+        tree = archives.get_archive(archive_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown archive_id") from exc
+    if tree.apk is None:
+        raise HTTPException(400, f"{tree.filename}: not an APK (kind: {tree.kind}); load it through the archive view")
+    return {"status": "ok", "archive_id": archive_id, "filename": tree.filename, "apk": asdict(tree.apk)}
+
+
 @app.post("/api/pcap/analyze")
 async def api_pcap_analyze(
     file: UploadFile = File(...),

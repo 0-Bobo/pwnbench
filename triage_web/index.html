@@ -2700,6 +2700,7 @@
               <span id="archive-filename" style="font-family:var(--font-mono);font-size:var(--fs-md);color:var(--text)"></span>
               <span id="archive-totals" style="font-size:var(--fs-sm);color:var(--text-muted)"></span>
             </div>
+            <div id="archive-apk" style="display:none;margin-bottom:10px"></div>
             <div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:6px;overflow:auto">
               <div id="archive-tree-body" style="font-family:var(--font-mono);font-size:var(--fs-sm)"></div>
             </div>
@@ -4163,6 +4164,7 @@ function onShowAuto() { }
           : '<span class="arch-tw" style="visibility:hidden">\u25B8</span>';
         row += '<span style="color:' + color + '">' + esc(m.path) + '</span>';
         if (!m.is_dir) row += '<span style="color:var(--text-muted)">' + fmt(m.size) + '</span>';
+        if (m.compress_type != null) row += '<span style="color:var(--text-muted)">' + fmt(m.compressed_size) + ' \u00b7 ' + esc(m.compress_type) + '</span>';
         row += '<span class="badge badge-neutral">' + esc(m.kind) + '</span>';
         // Status is color PLUS a text label, never color alone (skill rule).
         if (m.refused) row += '<span style="color:var(--red);font-family:var(--font-sans);font-size:var(--fs-sm)">' + esc(m.refuse_reason || 'refused') + '</span>';
@@ -4179,6 +4181,99 @@ function onShowAuto() { }
         return row;
       }).join('');
       document.getElementById('archive-tree-body').innerHTML = renderRows(d.members);
+      if (d.apk) renderApkView(d);
+      else {
+        const ab = document.getElementById('archive-apk');
+        ab.style.display = 'none';
+        ab.innerHTML = '';
+        state.archive.dexClasses = null;
+      }
+    }
+
+    // APK contents view (archive panel's apk branch): the server attaches
+    // `apk` (manifest fields, dex summaries, signing presence) when the
+    // inspected zip carries the AndroidManifest.xml + classes*.dex sentinels.
+    // Manifest strings are attacker-controlled input: everything crosses
+    // esc()/escAttr() before innerHTML. Server caps surface honestly
+    // (truncation notes render yellow, never silently clipped).
+    function renderApkView(d) {
+      const a = d.apk;
+      const fmt = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
+      const box = document.getElementById('archive-apk');
+      let h = '';
+      h += '<div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:8px;margin-bottom:10px">';
+      h += '<div style="font-size:var(--fs-sm);color:var(--text-muted);margin-bottom:6px;font-family:var(--font-sans)">AndroidManifest</div>';
+      const meta = [
+        ['package', a.package], ['versionName', a.version_name], ['versionCode', a.version_code],
+        ['minSdk', a.min_sdk], ['targetSdk', a.target_sdk], ['main activity', a.main_activity],
+      ];
+      h += meta.map((kv) => {
+        const missing = kv[1] == null;
+        return '<div style="font-family:var(--font-mono);font-size:var(--fs-sm)"><span style="color:var(--text-muted)">' + esc(kv[0]) + ': </span><span style="color:' + (missing ? 'var(--yellow)' : 'var(--text)') + '">' + (missing ? 'not present' : esc(kv[1])) + '</span></div>';
+      }).join('');
+      const signBits = [];
+      if (a.sign_v1.length) signBits.push('v1 (' + a.sign_v1.join(', ') + ')');
+      if (a.sign_v2) signBits.push('v2');
+      if (a.sign_v3) signBits.push('v3');
+      h += '<div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:6px"><span style="color:var(--text-muted)">signing: </span><span style="color:' + (signBits.length ? 'var(--green)' : 'var(--yellow)') + '">' + (signBits.length ? esc(signBits.join(' + ')) : 'no signature found') + '</span>';
+      if (a.sign_note) h += ' <span style="color:var(--yellow)">' + esc(a.sign_note) + '</span>';
+      h += '</div>';
+      if (a.manifest_error) h += '<div style="color:var(--yellow);font-family:var(--font-sans);font-size:var(--fs-sm);margin-top:6px">' + esc(a.manifest_error) + '</div>';
+      h += '</div>';
+      h += '<div style="margin-bottom:10px"><div style="font-size:var(--fs-sm);color:var(--text-muted);margin-bottom:4px;font-family:var(--font-sans)">Permissions (' + a.permissions.length + ')</div>';
+      h += a.permissions.length
+        ? a.permissions.map((p) => '<span class="badge badge-neutral" style="margin:0 4px 4px 0">' + esc(p) + '</span>').join('')
+        : '<span style="color:var(--text-muted);font-size:var(--fs-sm);font-family:var(--font-sans)">none declared</span>';
+      h += '</div>';
+      h += '<div style="margin-bottom:10px"><div style="font-size:var(--fs-sm);color:var(--text-muted);margin-bottom:4px;font-family:var(--font-sans)">Components (' + a.components.length + ')</div>';
+      if (a.components.length) {
+        h += '<table class="dtable"><thead><tr><th style="width:18%">Type</th><th>Name</th><th style="width:14%">Exported</th></tr></thead><tbody>';
+        h += a.components.map((c) => {
+          const ex = c.exported == null
+            ? '<span style="color:var(--yellow)">not set</span>'
+            : c.exported === 'true'
+              ? '<span style="color:var(--green)">true</span>'
+              : '<span style="color:var(--red)">false</span>';
+          return '<tr><td>' + esc(c.type) + '</td><td style="font-family:var(--font-mono)">' + esc(c.name) + '</td><td>' + ex + '</td></tr>';
+        }).join('');
+        h += '</tbody></table>';
+      } else {
+        h += '<span style="color:var(--text-muted);font-size:var(--fs-sm);font-family:var(--font-sans)">none declared</span>';
+      }
+      h += '</div>';
+      const dexes = a.dexes || [];
+      const classes = [];
+      dexes.forEach((dx, i) => (dx.classes || []).forEach((name) => classes.push({ name: name, methods: dx.method_counts[name] || 0, dex: i })));
+      state.archive.dexClasses = classes.length ? classes : null;
+      h += '<div><div style="font-size:var(--fs-sm);color:var(--text-muted);margin-bottom:4px;font-family:var(--font-sans)">DEX classes</div>';
+      dexes.forEach((dx) => {
+        const methods = Object.keys(dx.method_counts || {}).length ? Object.values(dx.method_counts).reduce((s, n) => s + n, 0) : 0;
+        h += '<div style="font-family:var(--font-mono);font-size:var(--fs-sm)">' + esc(dx.name) + ' <span style="color:var(--text-muted)">ver ' + esc(dx.version || '?') + ' \u00b7 ' + fmt(dx.size) + ' \u00b7 ' + dx.class_count + ' classes \u00b7 ' + methods + ' methods</span>';
+        if (dx.error) h += ' <span style="color:var(--yellow);font-family:var(--font-sans)">' + esc(dx.error) + '</span>';
+        h += '</div>';
+      });
+      if (classes.length) {
+        h += '<div class="tb" style="margin:8px 0"><input placeholder="Search classes..." id="apk-class-search" oninput="filterApkClasses(this.value)" style="flex:1;min-width:0" aria-label="Search DEX classes"><span class="v" id="apk-class-count"></span></div>';
+        h += '<table class="dtable"><thead><tr><th style="width:12%">Dex</th><th>Class</th><th style="width:14%">Methods</th></tr></thead><tbody id="apk-class-tbody"></tbody></table>';
+      } else {
+        h += '<span style="color:var(--text-muted);font-size:var(--fs-sm);font-family:var(--font-sans)">no classes parsed</span>';
+      }
+      h += '</div>';
+      box.innerHTML = h;
+      box.style.display = 'block';
+      if (classes.length) filterApkClasses('');
+    }
+
+    function filterApkClasses(text) {
+      const needle = (text || '').trim().toLowerCase();
+      const all = (state.archive && state.archive.dexClasses) || [];
+      const rows = needle ? all.filter((c) => c.name.toLowerCase().indexOf(needle) !== -1) : all;
+      const tbody = document.getElementById('apk-class-tbody');
+      if (tbody) tbody.innerHTML = rows.map((c) =>
+        '<tr><td style="color:var(--text-muted)">' + c.dex + '</td><td style="font-family:var(--font-mono)">' + esc(c.name) + '</td><td style="color:var(--text-muted)">' + c.methods + '</td></tr>'
+      ).join('');
+      const count = document.getElementById('apk-class-count');
+      if (count) count.textContent = rows.length + ' / ' + all.length;
     }
 
     // ── Network panel (30-04): pcap auto-analysis ─────────────────────────
@@ -6018,6 +6113,7 @@ function onShowAuto() { }
       // Archive tree (panel-info's third state): a loaded binary replaces it
       const ia = document.getElementById('info-archive'); if (ia) ia.style.display = 'none';
       set('archive-tree-body', '');
+      const ab = document.getElementById('archive-apk'); if (ab) { ab.style.display = 'none'; ab.innerHTML = ''; }
       state.archive = null;
     }
 

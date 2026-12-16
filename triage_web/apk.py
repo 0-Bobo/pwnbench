@@ -4,16 +4,23 @@ Recognise APKs inside the zip archive path and enrich the inspect tree with
 what a CTF analyst actually needs from an Android handout, without a full
 decompiler:
 
-- binary AndroidManifest.xml (AXML) walk: package, versionName, main
-  activity (the ``<activity>``/``<activity-alias>`` holding an
-  ``android.intent.action.MAIN`` intent-filter action), permission list;
+- binary AndroidManifest.xml (AXML) walk: package, versionName, versionCode,
+  min/target SDK (the ``<uses-sdk>`` element), main activity (the
+  ``<activity>``/``<activity-alias>`` holding an ``android.intent.action.MAIN``
+  intent-filter action), permission list, application components
+  (activities/services/receivers with their android:exported value or None
+  when the attribute is absent);
 - DEX string pool dump: the motivating SMD "whispers" handout hid its whole
   10x10 cipher table as const-strings in classes.dex - no bytecode needed;
 - class list + per-class method counts: from class_defs (the classes the DEX
   defines - descriptors resolve through type_ids into string_ids; dumping raw
   type_ids would flood the list with ``Ljava/lang/*;`` entries) and from the
   class_data_item uleb128 counters (direct + virtual) - no method bytecode is
-  parsed.
+  parsed;
+- signing presence: v1 from META-INF/*.RSA|DSA|EC member names, v2/v3 from a
+  cheap APK Signing Block footer probe (the magic sits at a fixed offset
+  before the central directory the EOCD names); when no raw-file reader is
+  supplied the v2/v3 probe is skipped honestly rather than guessed.
 
 Design contract (mirrors triage_web/archives.py):
 
@@ -45,6 +52,7 @@ from dataclasses import dataclass, field
 MAX_STRINGS = int(os.environ.get("TRIAGE_DEX_MAX_STRINGS", "2048"))
 MAX_CLASSES = int(os.environ.get("TRIAGE_DEX_MAX_CLASSES", "2048"))
 MAX_MANIFEST_PERMISSIONS = int(os.environ.get("TRIAGE_AXML_MAX_PERMISSIONS", "64"))
+MAX_MANIFEST_COMPONENTS = int(os.environ.get("TRIAGE_AXML_MAX_COMPONENTS", "128"))
 MAX_AXML_STRINGS = int(os.environ.get("TRIAGE_AXML_MAX_STRINGS", "1024"))
 MAX_AXML_CHUNKS = int(os.environ.get("TRIAGE_AXML_MAX_CHUNKS", "4096"))
 MAX_PARSE_BYTES = int(os.environ.get("TRIAGE_APK_MAX_PARSE_BYTES", str(64 * 1024 * 1024)))
@@ -71,18 +79,47 @@ _TYPE_INT_HEX = 0x11
 _TYPE_INT_BOOLEAN = 0x12
 
 # android:name-style attrs arrive as resource ids via the resource-map chunk
-# (prefix of the string pool); these three are the only ones this parse needs
+# (prefix of the string pool); these six are the only ones this parse needs
 # to canonicalise - every other attr falls back to its raw pool name.
 _ANDROID_ATTRS = {
     0x01010003: "name",
+    0x01010010: "exported",
+    0x0101020C: "minSdkVersion",
     0x0101021B: "versionCode",
     0x0101021C: "versionName",
+    0x01010270: "targetSdkVersion",
 }
 _ACTION_MAIN = "android.intent.action.MAIN"
+
+# The manifest elements this parse reports as application components.
+_COMPONENT_ELEMENTS = ("activity", "activity-alias", "service", "receiver")
+
+# APK signing. v1 (jar signing) leaves META-INF/*.RSA|DSA|EC members; v2/v3
+# blocks sit immediately before the zip central directory and end with a
+# fixed 24-byte footer: u64 block size + the 16-byte magic. Scheme block ids
+# per the APK Signature Scheme v2/v3 spec.
+_EOCD_MAGIC = b"PK\x05\x06"
+_APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+_APK_SIG_SCHEME_V2 = 0x7109871A
+_APK_SIG_SCHEME_V3 = 0xF05368C0
+_MAX_EOCD_SEARCH = 65557  # 22-byte EOCD + the 65535-byte maximum comment
+_SIGNING_FOOTER_LEN = 24
 
 _DEX_MAGIC = b"dex\n"
 _DEX_HEADER_SIZE = 112
 _DEX_ENDIAN_TAG = 0x12345678
+
+
+@dataclass
+class ComponentInfo:
+    """One application component: type is the manifest element name
+    (activity/activity-alias/service/receiver); exported carries the
+    android:exported value or None when the attribute is absent (pre-Android-12
+    manifests commonly omit it - honest None, not a guess)."""
+
+    type: str
+    name: str
+    exported: str | None = None
 
 
 @dataclass
@@ -91,8 +128,12 @@ class ManifestInfo:
 
     package: str | None = None
     version_name: str | None = None
+    version_code: str | None = None
+    min_sdk: str | None = None
+    target_sdk: str | None = None
     main_activity: str | None = None
     permissions: list[str] = field(default_factory=list)
+    components: list[ComponentInfo] = field(default_factory=list)
     error: str | None = None
 
 
@@ -122,10 +163,18 @@ class ApkInfo:
 
     package: str | None = None
     version_name: str | None = None
+    version_code: str | None = None
+    min_sdk: str | None = None
+    target_sdk: str | None = None
     main_activity: str | None = None
     permissions: list[str] = field(default_factory=list)
+    components: list[ComponentInfo] = field(default_factory=list)
     manifest_error: str | None = None
     dexes: list[DexInfo] = field(default_factory=list)
+    sign_v1: list[str] = field(default_factory=list)
+    sign_v2: bool = False
+    sign_v3: bool = False
+    sign_note: str | None = None
     notes: list[str] = field(default_factory=list)
 
 
@@ -333,10 +382,22 @@ def parse_manifest(data: bytes) -> ManifestInfo:
             ]
             if elem == "manifest":
                 for aname, avalue in resolved:
-                    if aname == "package" and avalue is not None and info.package is None:
+                    if avalue is None:
+                        continue
+                    if aname == "package" and info.package is None:
                         info.package = avalue
-                    elif aname == "versionName" and avalue is not None and info.version_name is None:
+                    elif aname == "versionName" and info.version_name is None:
                         info.version_name = avalue
+                    elif aname == "versionCode" and info.version_code is None:
+                        info.version_code = avalue
+            elif elem == "uses-sdk":
+                for aname, avalue in resolved:
+                    if avalue is None:
+                        continue
+                    if aname == "minSdkVersion" and info.min_sdk is None:
+                        info.min_sdk = avalue
+                    elif aname == "targetSdkVersion" and info.target_sdk is None:
+                        info.target_sdk = avalue
             elif elem.startswith("uses-permission"):
                 for aname, avalue in resolved:
                     if aname == "name" and avalue:
@@ -349,11 +410,21 @@ def parse_manifest(data: bytes) -> ManifestInfo:
                             else:
                                 info.permissions.append(avalue)
                         break
-            elif elem in ("activity", "activity-alias"):
+            elif elem in _COMPONENT_ELEMENTS:
+                comp_name: str | None = None
+                exported: str | None = None
                 for aname, avalue in resolved:
                     if aname == "name" and avalue:
-                        current_activity = avalue
-                        break
+                        comp_name = avalue
+                    elif aname == "exported" and avalue is not None:
+                        exported = avalue
+                if elem in ("activity", "activity-alias"):
+                    current_activity = comp_name
+                if comp_name is not None:
+                    if len(info.components) >= MAX_MANIFEST_COMPONENTS:
+                        info.error = info.error or f"component cap ({MAX_MANIFEST_COMPONENTS}) reached - list truncated"
+                    else:
+                        info.components.append(ComponentInfo(type=elem, name=comp_name, exported=exported))
             elif elem == "intent-filter":
                 in_filter = True
             elif elem == "action" and in_filter:
@@ -504,10 +575,79 @@ def _dex_sort_key(name: str) -> tuple[int, str]:
     return (int(digits) if digits else 0, name)
 
 
-def build_apk_info(read: Callable[[str], bytes | None], member_names: Sequence[str]) -> ApkInfo:
+def _v1_schemes(member_names: Sequence[str]) -> list[str]:
+    """v1 (jar) signing: the signature block files under META-INF name their
+    algorithm family by suffix. Deduped, order-stable."""
+    schemes: list[str] = []
+    for name in member_names:
+        upper = name.upper()
+        if not upper.startswith("META-INF/"):
+            continue
+        for suffix in (".RSA", ".DSA", ".EC"):
+            scheme = suffix[1:]
+            if upper.endswith(suffix) and scheme not in schemes:
+                schemes.append(scheme)
+    return schemes
+
+
+def detect_signing_block(read_span: Callable[[int, int], bytes], file_size: int) -> tuple[bool, bool, str | None]:
+    """Cheap APK Signing Block v2/v3 probe: (v2, v3, note).
+
+    The block sits immediately before the zip central directory and ends with
+    a fixed 24-byte footer (u64 block size + 16-byte magic); the EOCD names
+    the central directory offset. Every unexpected shape degrades to an
+    honest note, never an exception - this is a presence probe, not a
+    signature verification."""
+    if file_size <= 0:
+        return False, False, None
+    tail_len = min(file_size, _MAX_EOCD_SEARCH)
+    tail = read_span(file_size - tail_len, tail_len)
+    if len(tail) != tail_len:
+        return False, False, "short read locating the EOCD - v2/v3 unknown"
+    eocd = tail.rfind(_EOCD_MAGIC)
+    if eocd < 0 or eocd + 22 > len(tail):  # the EOCD itself is 22 bytes
+        return False, False, "EOCD not found - v2/v3 unknown"
+    (cd_offset,) = struct.unpack_from("<I", tail, eocd + 16)
+    if cd_offset < _SIGNING_FOOTER_LEN or cd_offset > file_size:
+        return False, False, None  # no room for a block before the CD: unsigned
+    footer = read_span(cd_offset - _SIGNING_FOOTER_LEN, _SIGNING_FOOTER_LEN)
+    if len(footer) != _SIGNING_FOOTER_LEN or footer[8:] != _APK_SIG_BLOCK_MAGIC:
+        return False, False, None
+    (block_size,) = struct.unpack_from("<Q", footer, 0)
+    if block_size < 24 or block_size > cd_offset or block_size > MAX_PARSE_BYTES:
+        return False, False, f"signing block size implausible ({block_size}) - schemes unknown"
+    # Real block layout: [u64 size][id-value pairs][u64 size][16-byte magic].
+    # The size value excludes the first size field, so the pairs region is
+    # exactly [cd_offset - size, cd_offset - 24).
+    body = read_span(cd_offset - block_size, block_size - _SIGNING_FOOTER_LEN)
+    if len(body) != block_size - _SIGNING_FOOTER_LEN:
+        return False, False, "signing block body unreadable - schemes unknown"
+    v2 = v3 = False
+    off = 0
+    while off + 12 <= len(body):
+        (pair_len,) = struct.unpack_from("<Q", body, off)
+        if pair_len < 12 or off + pair_len > len(body):
+            return v2, v3, "signing block pair table truncated - scheme list may be incomplete"
+        (pair_id,) = struct.unpack_from("<I", body, off + 8)
+        if pair_id == _APK_SIG_SCHEME_V2:
+            v2 = True
+        elif pair_id == _APK_SIG_SCHEME_V3:
+            v3 = True
+        off += pair_len
+    return v2, v3, None
+
+
+def build_apk_info(
+    read: Callable[[str], bytes | None],
+    member_names: Sequence[str],
+    read_span: Callable[[int, int], bytes] | None = None,
+    file_size: int = 0,
+) -> ApkInfo:
     """Assemble the tree-level APK enrichment from a capped member reader.
     Honest degradation throughout: an unreadable member or an over-cap member
-    becomes an error-noted empty entry, never an exception."""
+    becomes an error-noted empty entry, never an exception. The optional
+    raw-file span reader enables the v2/v3 signing probe; without it only v1
+    is reported (skipped honestly, not guessed)."""
     apk_info = ApkInfo()
     manifest_bytes = read("AndroidManifest.xml")
     if manifest_bytes is None:
@@ -518,9 +658,16 @@ def build_apk_info(read: Callable[[str], bytes | None], member_names: Sequence[s
         parsed = parse_manifest(manifest_bytes)
         apk_info.package = parsed.package
         apk_info.version_name = parsed.version_name
+        apk_info.version_code = parsed.version_code
+        apk_info.min_sdk = parsed.min_sdk
+        apk_info.target_sdk = parsed.target_sdk
         apk_info.main_activity = parsed.main_activity
         apk_info.permissions = parsed.permissions
+        apk_info.components = parsed.components
         apk_info.manifest_error = parsed.error
+    apk_info.sign_v1 = _v1_schemes(member_names)
+    if read_span is not None:
+        apk_info.sign_v2, apk_info.sign_v3, apk_info.sign_note = detect_signing_block(read_span, file_size)
     dex_names = sorted((n for n in member_names if _DEX_MEMBER_RE.fullmatch(n)), key=_dex_sort_key)
     for dex_name in dex_names:
         data = read(dex_name)
