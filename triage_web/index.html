@@ -4045,6 +4045,7 @@ function onShowAuto() { }
       if (!loaded && !state.archive) return;
       if (_autoStream) { _autoStream.close(); _autoStream = null; fetch('/api/autopwn/cancel', { method: 'POST' }).catch(() => { }); }
       if (typeof window.__triageStopTrace === 'function') { try { await window.__triageStopTrace(); } catch (e) { /* best-effort */ } }
+      if (_capaAbort) { _capaAbort.abort(); _capaAbort = null; }
       try { await fetch('/api/unload', { method: 'POST' }); } catch (e) { /* best-effort: reset the UI regardless */ }
       loaded = false; state = {};
       document.getElementById('app').classList.remove('loaded');
@@ -6817,13 +6818,16 @@ function onShowAuto() { }
     function onShowRop() { if (loaded && !document.getElementById('rop-tbody').children.length) searchROP(); }
 
     // ── CAPA ───────────────────────────────────────────────────────────────
+    let _capaAbort = null;
+
     async function runCapa() {
       const btn = document.getElementById('capa-btn');
       btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Running';
       document.getElementById('capa-status').textContent = 'Running capa\u2026';
       setStatus('Running capa\u2026', true);
+      _capaAbort = new AbortController();
       try {
-        const r = await fetch('/api/capa', { method: 'POST' });
+        const r = await fetch('/api/capa', { method: 'POST', signal: _capaAbort.signal });
         if (!r.ok) { const e = await r.json(); throw new Error(e.detail || r.statusText); }
         const data = await r.json();
         document.getElementById('capa-status').textContent = data.count + ' capabilities';
@@ -6833,11 +6837,17 @@ function onShowAuto() { }
         toast('capa: ' + data.count + ' capabilities', 'ok');
         setStatus('Ready');
       } catch (e) {
-        document.getElementById('capa-status').textContent = e.message;
-        document.getElementById('capa-tbody').innerHTML = '';
-        toast(e.message, 'error');
-        setStatus('capa not available');
+        if (e.name === 'AbortError') {
+          document.getElementById('capa-status').textContent = 'Capa cancelled';
+          setStatus('Ready');
+        } else {
+          document.getElementById('capa-status').textContent = e.message;
+          document.getElementById('capa-tbody').innerHTML = '';
+          toast(e.message, 'error');
+          setStatus('capa not available');
+        }
       }
+      _capaAbort = null;
       btn.disabled = false; btn.textContent = 'Run capa';
     }
 

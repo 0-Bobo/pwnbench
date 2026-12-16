@@ -229,6 +229,7 @@ class Session:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     autopwn_cancel: threading.Event | None = None
     trace_cancel: threading.Event | None = None
+    capa_cancel: threading.Event | None = None
 
     def reset(self, **values: object) -> None:
         with self._lock:
@@ -237,7 +238,7 @@ class Session:
             # reference: without set() the solve thread keeps running into a
             # dead SSE, /api/*/cancel finds None, and a loader.close() failure
             # below can never skip the cancellation.
-            for cancel_attr in ("autopwn_cancel", "trace_cancel"):
+            for cancel_attr in ("autopwn_cancel", "trace_cancel", "capa_cancel"):
                 ev = getattr(self, cancel_attr)
                 if ev is not None:
                     ev.set()
@@ -1858,11 +1859,31 @@ def api_capa():
             "CAPA rules not found. Run `git submodule update --init capa-rules`, "
             "or set TRIAGE_CAPA_RULES to a capa-rules checkout.",
         )
+
+    # Cancellation: an /api/unload or a new /api/load mid-analysis must not
+    # leave a minutes-long vivisect run feeding a dead session. reset() fires
+    # the event registered here; the phase checks below stop work between
+    # stages. find_capabilities itself is uninterruptible, so a cancel landing
+    # during it stops the RESULT, not the CPU: the guard after the call
+    # discards the result instead of returning data for a binary that is no
+    # longer the one being analyzed.
+    started_path = loader.path
+    cancel = threading.Event()
+    _session.capa_cancel = cancel
+
     try:
+        if cancel.is_set():
+            raise HTTPException(400, "Capa cancelled: the binary was unloaded")
         rules = capa.rules.get_rules([rules_dir])
         sigpaths = capa.main.get_default_signatures()
+        if cancel.is_set():
+            raise HTTPException(400, "Capa cancelled: the binary was unloaded")
         extractor = cloader.get_extractor(Path(loader.path), "auto", "auto", "vivisect", sigpaths)
+        if cancel.is_set():
+            raise HTTPException(400, "Capa cancelled: the binary was unloaded")
         result = capa.main.find_capabilities(rules, extractor, disable_progress=True)
+        if cancel.is_set() or _session.path != started_path:
+            raise HTTPException(409, "The binary changed during capa analysis; the result was discarded")
         caps = result.matches if hasattr(result, "matches") else result
         items = []
         for rule_name, matches in caps.items():
@@ -1877,6 +1898,8 @@ def api_capa():
                 }
             )
         return {"capabilities": items, "count": len(items)}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(500, f"CAPA analysis failed: {e}") from e
 

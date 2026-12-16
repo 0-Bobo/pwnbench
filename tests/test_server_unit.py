@@ -675,6 +675,51 @@ def test_capa_wraps_an_analysis_failure_as_500(app_client, monkeypatch, tmp_path
     assert "CAPA analysis failed" in r.json()["detail"]
 
 
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+def test_capa_discards_the_result_when_unload_lands_mid_analysis(
+    app_client, monkeypatch, tmp_path, crackme_path
+) -> None:
+    called = []
+
+    def slow_capabilities(*_a, **_k):
+        called.append("find_capabilities")
+        server._session.reset()  # what POST /api/unload runs
+        return {"matches": {"rule: x": []}}
+
+    _install_fake_capa(monkeypatch, tmp_path, get_rules=lambda _paths: object())
+    monkeypatch.setattr(sys.modules["capa.main"], "find_capabilities", slow_capabilities, raising=False)
+    app_client.post("/api/load", data={"path": str(crackme_path)})
+    r = app_client.post("/api/capa")
+    assert r.status_code == 409
+    assert "discarded" in r.json()["detail"]
+
+
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+def test_capa_phase_check_stops_before_the_expensive_call(app_client, monkeypatch, tmp_path, crackme_path) -> None:
+    called = []
+
+    def resetting_extractor(*_a, **_k):
+        called.append("get_extractor")
+        server._session.reset()  # unload lands between extractor build and analysis
+        return object()
+
+    _install_fake_capa(monkeypatch, tmp_path, get_rules=lambda _paths: object())
+    monkeypatch.setattr(sys.modules["capa.loader"], "get_extractor", resetting_extractor)
+    monkeypatch.setattr(
+        sys.modules["capa.main"],
+        "find_capabilities",
+        lambda *a, **k: called.append("find_capabilities") or {"matches": {}},
+        raising=False,
+    )
+    app_client.post("/api/load", data={"path": str(crackme_path)})
+    r = app_client.post("/api/capa")
+    assert r.status_code == 400
+    assert "cancelled" in r.json()["detail"]
+    assert "find_capabilities" not in called, "a cancelled run must not start the analysis"
+
+
 def test_malformed_hex_vaddr_is_400_not_500(app_client, sample_path) -> None:
     app_client.post("/api/load", data={"path": str(sample_path)})
     r = app_client.get("/api/disasm", params={"vaddr": "not-hex"})

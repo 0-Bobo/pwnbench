@@ -26,13 +26,17 @@ def test_reset_signals_live_cancel_events_before_clearing() -> None:
     server._session.reset()
     autopwn_ev = threading.Event()
     trace_ev = threading.Event()
+    capa_ev = threading.Event()
     server._session.autopwn_cancel = autopwn_ev
     server._session.trace_cancel = trace_ev
+    server._session.capa_cancel = capa_ev
     server._session.reset()
     assert autopwn_ev.is_set(), "reset must set() a live autopwn cancel event"
     assert trace_ev.is_set(), "reset must set() a live trace cancel event"
+    assert capa_ev.is_set(), "reset must set() a live capa cancel event"
     assert server._session.autopwn_cancel is None
     assert server._session.trace_cancel is None
+    assert server._session.capa_cancel is None
 
 
 def test_unload_cancels_a_live_autopwn_run() -> None:
@@ -53,6 +57,16 @@ def test_unload_cancels_a_live_trace_run() -> None:
     r = TestClient(server.app).post("/api/unload")
     assert r.status_code == 200
     assert ev.is_set(), "unload must stop an in-flight trace run"
+
+
+def test_unload_cancels_a_live_capa_run() -> None:
+    server._session.reset()
+    ev = threading.Event()
+    server._session.capa_cancel = ev
+    r = TestClient(server.app).post("/api/unload")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+    assert ev.is_set(), "unload must stop an in-flight capa analysis"
 
 
 def test_autopwn_cancel_without_a_run_reports_a_reason() -> None:
