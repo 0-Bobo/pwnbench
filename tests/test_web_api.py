@@ -77,6 +77,50 @@ def test_status_install_rejects_an_unknown_engine_id() -> None:
     assert resp.status_code == 400
 
 
+def test_status_install_triton_targets_the_concolic_package(monkeypatch) -> None:
+    # `pip install triton` on PyPI is OpenAI's GPU Triton compiler, not the
+    # Quarkslab concolic engine; both import as `triton`, so installing the
+    # wrong one would satisfy the probe and break every strategy call.
+    calls = {}
+
+    class _FakeProc:
+        returncode = 0
+        stdout = "Successfully installed triton-library-1.0.0\n"
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        return _FakeProc()
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    resp = TestClient(server.app).post("/api/status/install", json={"id": "triton"})
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    assert "triton-library>=0.9" in calls["cmd"]
+    assert not any(spec.split(">")[0].split("=")[0] == "triton" for spec in calls["cmd"] if spec.startswith("triton"))
+
+
+def test_installable_packages_pin_pyproject_specs_and_stay_openai_free() -> None:
+    from triage_web.server import _INSTALLABLE_PACKAGES
+
+    assert _INSTALLABLE_PACKAGES["triton"] == ["triton-library>=0.9"]
+    assert _INSTALLABLE_PACKAGES["py7zr"] == ["py7zr>=1.1.0"]
+    assert _INSTALLABLE_PACKAGES["cryptography"] == ["cryptography==50.0.1"]
+    assert _INSTALLABLE_PACKAGES["bcrypt"] == ["bcrypt>=4.1"]
+    assert all(spec != "triton" for specs in _INSTALLABLE_PACKAGES.values() for spec in specs)
+
+
+def test_status_panel_installable_set_matches_the_server_map() -> None:
+    from triage_web.server import _INSTALLABLE_PACKAGES
+
+    resp = TestClient(server.app).get("/")
+    line = next(line for line in resp.text.splitlines() if "const INSTALLABLE_ENGINES = new Set" in line)
+    for eid in _INSTALLABLE_PACKAGES:
+        assert f"'{eid}'" in line, eid
+    for system_tool in ("gdb", "tshark", "editcap"):
+        assert f"'{system_tool}'" not in line
+
+
 def test_status_install_reports_a_timed_out_pip_run(monkeypatch) -> None:
     def fake_run(cmd, **kwargs):
         raise server.subprocess.TimeoutExpired(cmd, kwargs.get("timeout"), output="Collecting angr\n")

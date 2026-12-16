@@ -484,6 +484,13 @@ def api_status(refresh: bool = False):
     gdb_row = next(e for e in engines if e["id"] == "gdb")
     if gdb_availability == "missing":
         gdb_row["detail"] = "install gdb: sudo apt install gdb"
+    for tool_id, hint in (
+        ("tshark", "install tshark: sudo apt install tshark"),
+        ("editcap", "install editcap: sudo apt install wireshark-cli"),
+    ):
+        row = next(e for e in engines if e["id"] == tool_id)
+        if not row["installed"]:
+            row["detail"] = hint
 
     return {
         "engines": engines,
@@ -501,6 +508,13 @@ _INSTALLABLE_PACKAGES: dict[str, list[str]] = {
     "z3": ["z3-solver>=4.12"],
     "unicorn": ["unicorn>=2.0"],
     "pwntools": ["pwntools>=4.15"],
+    # Triton is the Quarkslab concolic engine. `pip install triton` would pull
+    # OpenAI's unrelated GPU Triton compiler, which also imports as `triton`
+    # and would silently satisfy the probe while breaking every strategy call.
+    "triton": ["triton-library>=0.9"],
+    "py7zr": ["py7zr>=1.1.0"],
+    "cryptography": ["cryptography==50.0.1"],
+    "bcrypt": ["bcrypt>=4.1"],
 }
 
 

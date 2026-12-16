@@ -6908,7 +6908,7 @@ function onShowAuto() { }
       native: '<span class="badge badge-low">Installed</span>',
       missing: '<span class="badge badge-crit">Missing</span>',
     };
-    const INSTALLABLE_ENGINES = new Set(['capstone', 'pyelftools', 'pefile', 'lief', 'capa', 'angr', 'z3', 'unicorn', 'pwntools']);
+    const INSTALLABLE_ENGINES = new Set(['capstone', 'pyelftools', 'pefile', 'lief', 'capa', 'angr', 'z3', 'unicorn', 'pwntools', 'triton', 'py7zr', 'cryptography', 'bcrypt']);
     async function loadStatus(refresh) {
       const container = document.getElementById('status-container');
       const rt = document.getElementById('status-runtime');

@@ -2,12 +2,17 @@
 
 ## 1.1.1
 
-Documentation correction, no code change. The v1.1.0 parity figure measured
+Documentation correction plus Status-panel install fixes. The v1.1.0 parity figure measured
 local dumps from a `dump_local.py` revision that did not record opcode bytes;
 the committed dumper does, and the same shipped lifter measures 99.344%
 (2,431,841 of 2,447,903). ENGINEERING.md §7 carries the corrected number and
 refreshed residuals; the corpus benchmark now reports 18/18 targets completed,
 10 flagged, 8 honest no-flag finishes.
+
+Also in 1.1.1: the Status panel installs Triton through `triton-library`
+(PyPI `triton` is OpenAI's unrelated GPU compiler and imports under the same
+name), and `py7zr`, `cryptography` and `bcrypt` get Install buttons. Missing
+`tshark`/`editcap` rows now carry their apt hint next to the Missing badge.
 
 ## 1.1.0
 

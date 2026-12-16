@@ -900,6 +900,31 @@ def test_api_status_gdb_native_row_has_no_detail(app_client: TestClient, monkeyp
     assert "detail" not in row
 
 
+def test_api_status_tshark_missing_row_carries_an_install_hint(app_client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(server.pcap_tshark, "find_tool", lambda name: None)
+    row = _engines(app_client)["tshark"]
+    assert row["installed"] is False and row["availability"] == "missing"
+    assert row["detail"] == "install tshark: sudo apt install tshark"
+
+
+def test_api_status_editcap_missing_row_carries_an_install_hint(app_client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(server.pcap_tshark, "find_tool", lambda name: None)
+    row = _engines(app_client)["editcap"]
+    assert row["installed"] is False and row["availability"] == "missing"
+    assert row["detail"] == "install editcap: sudo apt install wireshark-cli"
+
+
+def test_every_status_engine_row_is_installable_or_a_declared_system_tool(app_client: TestClient) -> None:
+    # Drift guard: a new /api/status row must either get an entry in
+    # _INSTALLABLE_PACKAGES (Install button) or be declared a system tool
+    # (apt hint). Otherwise it renders a bare Missing badge with no way out.
+    from triage_web.server import _INSTALLABLE_PACKAGES
+
+    system_tools = {"gdb", "tshark", "editcap"}
+    for eid in _engines(app_client):
+        assert eid in _INSTALLABLE_PACKAGES or eid in system_tools, eid
+
+
 def test_api_status_reflects_a_newly_installed_module(app_client: TestClient, monkeypatch) -> None:
     _native(monkeypatch, absent=_ROUTED_MODULES)
     assert _engines(app_client)["triton"]["availability"] == "missing"
