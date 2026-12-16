@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from types import SimpleNamespace
 
@@ -18,9 +19,11 @@ from triage_web.autopwn import (
 )
 
 
-def test_solve_finishes_directly_from_oracle_accepted_evidence(monkeypatch, autopwn_samples):
+def test_solve_finishes_directly_from_oracle_accepted_evidence(monkeypatch, tmp_path, autopwn_samples):
     # decrypted_buffer carries the flag itself -> zero strategy runs, zero human
     # input; the loop submits the recovered value to the oracle and finishes.
+    # The run needs flag-hunt mode (a real artifact next to the binary) so the
+    # oracle value may be claimed.
     rows = (
         {"kind": "cmp_value", "value": {"a": "hunter2", "b": ""}, "note": "strcmp"},
         {"kind": "decrypted_buffer", "value": "flag{MEMbuilt_42}", "note": "post-run memory scan"},
@@ -34,7 +37,10 @@ def test_solve_finishes_directly_from_oracle_accepted_evidence(monkeypatch, auto
 
     monkeypatch.setattr(autopwn_mod, "_run_strategy", _no_strategy)
 
-    res = solve(str(autopwn_samples["memflag"]), budget_s=30)
+    target = tmp_path / "memflag"
+    shutil.copy2(autopwn_samples["memflag"], target)
+    (tmp_path / "flag.txt").write_text("flag{MEMbuilt_42}\n", encoding="utf-8")
+    res = solve(str(target), budget_s=30)
 
     assert res.success is True
     assert res.flag == "flag{MEMbuilt_42}"

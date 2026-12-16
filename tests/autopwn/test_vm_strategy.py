@@ -48,7 +48,10 @@ def test_autopwn_solves_end_to_end_through_the_vm_strategy_with_a_companion(vm_s
     res = ap.solve(
         str(vm_samples["binary"]), companions={"bytecode": str(vm_samples["bytecode"])}, only=["vm"], budget_s=30
     )
-    assert res.success and res.flag == "flag{vm_bytecode_ok}" and res.strategy == "vm"
+    # mechanism mode: the bytecode computes the value at runtime and neither a
+    # remote nor a real artifact carries it, so the run completes without
+    # claiming a flag
+    assert res.success and res.flag is None and res.strategy == "vm"
 
 
 def test_writeup_vuln_class_covers_the_vm_strategy():

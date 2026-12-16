@@ -103,6 +103,31 @@ def _staged_dummy_flags(staged_dir: Path | None) -> frozenset[str]:
     return frozenset(values)
 
 
+_MECHANISM_STAGED_NOTE = "mechanism proven against staged flag; real flag not recovered - no remote endpoint"
+_MECHANISM_PLAIN_NOTE = "mechanism proven; real flag not recovered - no remote endpoint"
+_MECHANISM_NOTE_MARK = "real flag not recovered"
+
+
+def _flag_hunt_target(path: str | None, remote: tuple[str, int] | None) -> bool:
+    """Flag hunting only makes sense when a real flag exists somewhere to hunt:
+    the run was given a remote endpoint, a real flag artifact sits next to the
+    binary, or the binary itself carries a flag-shaped string. Everything else
+    runs in mechanism mode, where staged flag scaffolding may execute but never
+    counts as a solve."""
+    if remote is not None:
+        return True
+    if not path:
+        return False
+    from triage_web.autopwn.runner import _FLAG_FILE_NAMES, find_remote
+
+    base = Path(path)
+    if any((base.parent / name).is_file() for name in _FLAG_FILE_NAMES):
+        return True
+    if find_remote(base) is not None:
+        return True
+    return _binary_string_flag(path, None) is not None
+
+
 def _binary_string_flag(
     path: str | None,
     flag_pattern: str | None,
@@ -149,9 +174,15 @@ class SolveResult:
     binary_flag_reason: str = ""
 
     def summary(self) -> str:
-        if self.success:
+        if self.success and self.flag:
             conf = next((a.get("confidence") for a in reversed(self.attempts) if a.get("flag")), "") or "solved"
             return f"[+] {self.path}: {self.flag}  (via {self.strategy}, {conf}, {self.seconds:.1f}s)"
+        if self.success:
+            conf = next((a.get("confidence") for a in reversed(self.attempts) if a.get("ok")), "") or "unconfirmed"
+            return (
+                f"[+] {self.path}: mechanism proven, no flag collected  "
+                f"(via {self.strategy}, {conf}, {self.seconds:.1f}s)"
+            )
         out = (
             f"[-] {self.path}: no flag in {self.seconds:.1f}s, "
             f"{len(self.attempts)} strategies tried (recon + scaffold still in the report) - {self.notes}"
@@ -420,7 +451,12 @@ def solve(
     # input: instead of stopping at "parameters recovered". The staged dummy
     # flag never counts as a solve.
     dummy_flags = _staged_dummy_flags(staged_dir)
+    flag_hunt = _flag_hunt_target(orig_path, remote)
     direct_flag = _evidence_oracle_flag(rec.get("evidence", ()), flag_pattern, exclude=dummy_flags)
+    if direct_flag is not None and not flag_hunt:
+        # Mechanism mode: flag-shaped evidence next to a staged scaffold is the
+        # scaffold's own output, not a recovery.
+        direct_flag = None
     if direct_flag is not None:
         att = Attempt(
             "evidence-oracle",
@@ -548,9 +584,31 @@ def solve(
             att.ok = False
             att.detail = f"{att.detail}; rejected non-flag-shaped candidate {att.flag!r}"
             att.flag = None
+        if att.ok and att.flag and att.flag in dummy_flags:
+            # The value came from our own staging: in flag-hunt mode that is
+            # not a recovery, and in mechanism mode it only proves the
+            # exploit reached the win path.
+            att.flag = None
+            if flag_hunt:
+                att.ok = False
+                att.detail = f"{att.detail}; rejected synthetic staged value (not a real flag source)"
+            else:
+                att.confidence = "unconfirmed"
+                att.detail = f"{att.detail}; {_MECHANISM_STAGED_NOTE}"
+        elif att.ok and att.flag and not flag_hunt:
+            # The mechanism itself completed; only the flag claim is dropped,
+            # so the run still finishes as a mechanism success. The value is
+            # never echoed anywhere: mechanism mode has no real flag source,
+            # and the reports must stay free of unsourced flag strings.
+            att.flag = None
+            att.confidence = "unconfirmed"
+            att.detail = f"{att.detail}; rejected flag-shaped output (mechanism mode: no real flag source)"
         att.seconds = round(time.monotonic() - started, 2)
         if att.ok and att.flag and not att.confidence:
             att.confidence = "solved"
+        if att.ok and not att.flag and not flag_hunt and _MECHANISM_NOTE_MARK not in att.detail:
+            att.detail = f"{att.detail}; {_MECHANISM_PLAIN_NOTE}"
+            att.confidence = att.confidence or "unconfirmed"
         if not att.ok and plan.name in _RET2LIBC_FAMILY and family_failed is None:
             marker = next((m for m in _FAMILY_SKIP_MARKERS if m in att.detail), None)
             if marker is not None:
@@ -560,7 +618,7 @@ def solve(
             {
                 "kind": "strategy_done",
                 "name": plan.name,
-                "ok": bool(att.ok and att.flag),
+                "ok": bool(att.ok and (att.flag or not flag_hunt)),
                 "flag": att.flag,
                 "detail": att.detail,
                 "seconds": att.seconds,
@@ -568,6 +626,19 @@ def solve(
                 "timed_out": timed_out,
             }
         )
+        if att.ok and not flag_hunt:
+            # Mechanism completion: the exploit works end to end, but no real
+            # flag source existed, so the run reports success without a flag.
+            res = _finish(
+                success=True,
+                flag=None,
+                strategy=plan.name,
+                attempts=attempts,
+                proof=att.script or att.detail,
+                stdout=att.detail,
+            )
+            emit({"kind": "done", "result": asdict(res)})
+            return res
         if att.ok and att.flag:
             res = _finish(
                 success=True,
@@ -585,8 +656,9 @@ def solve(
     # (cmp_value rows). Replay it against the real target via the sandbox and
     # let the oracle decide: the loop finishes instead of stopping at
     # "parameters recovered". No candidates or no acceptance → contract holds:
-    # the failed solve still returns full recon.
-    if path and "error" not in rec:
+    # the failed solve still returns full recon. Mechanism mode skips it: a
+    # replay that only satisfies the oracle has no flag to report either.
+    if flag_hunt and path and "error" not in rec:
         started = time.monotonic()
         late = _evidence_input_flag(
             path, rec.get("evidence", ()), flag_pattern, deadline=t0 + budget_s, exclude=dummy_flags

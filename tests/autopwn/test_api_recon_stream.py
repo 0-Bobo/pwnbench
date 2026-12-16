@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 from _autopwn_helpers import _no_evidence
 from fastapi.testclient import TestClient
@@ -18,10 +19,15 @@ def test_api_autopwn_recon_requires_a_binary(monkeypatch):
     assert TestClient(server.app).post("/api/autopwn").status_code == 400
 
 
-def test_api_autopwn_recon_and_solve(monkeypatch, autopwn_samples):
+def test_api_autopwn_recon_and_solve(monkeypatch, tmp_path, autopwn_samples):
     _no_evidence(monkeypatch)
+    # a real flag artifact next to the copy keeps the run in flag-hunt mode,
+    # the mode where a recovered value may be claimed
+    target = tmp_path / "memflag"
+    shutil.copy2(autopwn_samples["memflag"], target)
+    (tmp_path / "flag.txt").write_text("flag{MEMbuilt_42}\n", encoding="utf-8")
     c = TestClient(server.app)
-    assert c.post("/api/load", data={"path": str(autopwn_samples["memflag"])}).status_code == 200
+    assert c.post("/api/load", data={"path": str(target)}).status_code == 200
 
     rec = c.get("/api/autopwn/recon").json()
     assert rec["arch"] == "x86_64" and rec["plans"]
@@ -54,10 +60,13 @@ def test_api_autopwn_writeup_is_pure_formatting_no_binary_needed():
     assert "every strategy exhausted" in md
 
 
-def test_api_autopwn_stream_emits_sse_progress(monkeypatch, autopwn_samples):
+def test_api_autopwn_stream_emits_sse_progress(monkeypatch, tmp_path, autopwn_samples):
     _no_evidence(monkeypatch)
+    target = tmp_path / "memflag"
+    shutil.copy2(autopwn_samples["memflag"], target)
+    (tmp_path / "flag.txt").write_text("flag{MEMbuilt_42}\n", encoding="utf-8")
     c = TestClient(server.app)
-    assert c.post("/api/load", data={"path": str(autopwn_samples["memflag"])}).status_code == 200
+    assert c.post("/api/load", data={"path": str(target)}).status_code == 200
 
     with c.stream(
         "GET",

@@ -170,12 +170,21 @@ def _overview(result: dict, recon: dict, name: str) -> str:
     seconds = result.get("seconds", 0)
     if result.get("success"):
         fmt = f" ({recon.get('arch')}/{recon.get('format')})" if recon.get("format") else ""
+        if result.get("flag"):
+            return (
+                f"Pwnbench ran its autopwn pipeline against `{name}`{fmt} and recovered the flag "
+                f"using the `{strategy}` strategy in {seconds}s. The sections below cover the "
+                "target's protections, why that strategy was chosen over the alternatives Pwnbench "
+                "considered, and the exact exploit or derivation used, followed by the full "
+                "attempt timeline for reproducibility."
+            )
         return (
-            f"Pwnbench ran its autopwn pipeline against `{name}`{fmt} and recovered the flag "
-            f"using the `{strategy}` strategy in {seconds}s. The sections below cover the "
-            "target's protections, why that strategy was chosen over the alternatives Pwnbench "
-            "considered, and the exact exploit or derivation used, followed by the full "
-            "attempt timeline for reproducibility."
+            f"Pwnbench ran its autopwn pipeline against `{name}`{fmt} and proved the exploit "
+            f"mechanism using the `{strategy}` strategy in {seconds}s without recovering a real "
+            "flag (no remote endpoint or real flag artifact supplied the value). The sections "
+            "below cover the target's protections, why that strategy was chosen over the "
+            "alternatives Pwnbench considered, and what the winning run observed, followed by "
+            "the full attempt timeline."
         )
     attempts_n = len(result.get("attempts") or [])
     return (
@@ -210,7 +219,10 @@ def generate_writeup(result: dict) -> str:
     if cwe_entry:
         vuln_class = f"{vuln_class}; CWE-{cwe_entry.id}: {cwe_entry.name}"
     if success:
-        lines.append(f"- Flag: `{result.get('flag')}`")
+        if result.get("flag"):
+            lines.append(f"- Flag: `{result.get('flag')}`")
+        else:
+            lines.append("- Flag: none recovered (mechanism proven; no real flag source)")
         lines.append(f"- Winning strategy: `{strategy}` in {seconds}s")
         severity = _SEVERITY.get(strategy or "")
         if severity:
@@ -268,7 +280,10 @@ def generate_writeup(result: dict) -> str:
         else:
             winner = next((a for a in attempts if a.get("flag")), None)
             evidence = ((winner or {}).get("detail") or proof).rstrip()
-            intro = f"The `{strategy}` strategy recovered the flag"
+            if result.get("flag"):
+                intro = f"The `{strategy}` strategy recovered the flag"
+            else:
+                intro = f"The `{strategy}` strategy completed the exploit mechanism (no flag recovered)"
             elapsed = (winner or {}).get("seconds")
             if elapsed:
                 intro += f" in {elapsed}s"

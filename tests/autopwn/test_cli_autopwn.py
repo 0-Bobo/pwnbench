@@ -15,11 +15,18 @@ def test_cli_recon(capsys, autopwn_samples):
 
 
 def test_cli_solve_json(capsys, tmp_path, monkeypatch, autopwn_samples):
+    import shutil
+
     import triage_web.autopwn.__main__ as cli
 
     monkeypatch.setattr(cli, "default_writeup_path", lambda result: tmp_path / "out-writeup.md")
+    # a real flag artifact next to the copy keeps the run in flag-hunt mode,
+    # the mode where a recovered value may be claimed
+    target = tmp_path / "memflag"
+    shutil.copy2(autopwn_samples["memflag"], target)
+    (tmp_path / "flag.txt").write_text("flag{MEMbuilt_42}\n", encoding="utf-8")
 
-    rc = cli.main([str(autopwn_samples["memflag"]), "--json", "--budget", "40"])
+    rc = cli.main([str(target), "--json", "--budget", "40"])
     payload = json.loads(capsys.readouterr().out)
     assert rc == 0
     assert payload["success"] and payload["flag"] == "flag{MEMbuilt_42}"

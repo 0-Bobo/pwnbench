@@ -47,7 +47,9 @@ def test_angr_solves_an_argv_only_overflow_via_the_symbolic_argv_fallback(crackm
 @pytest.mark.slow
 def test_solve_recovers_elf64_crackme_end_to_end(crackme_path):
     res = solve(str(crackme_path), budget_s=90)
-    assert res.success and res.flag == "FLAG{ok}"
+    # mechanism mode: FLAG{ok} is derived at runtime from the check itself and
+    # no remote or real artifact carries it, so it stays unclaimed
+    assert res.success and res.flag is None
     assert res.strategy == "angr"
 
 

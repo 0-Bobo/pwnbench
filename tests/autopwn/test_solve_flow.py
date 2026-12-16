@@ -2,17 +2,29 @@
 
 from __future__ import annotations
 
+import shutil
+
 import pytest
 from _autopwn_helpers import _no_evidence
 
 from triage_web.autopwn import recon, solve
 
 
+def _hunt_target(tmp_path, autopwn_samples):
+    # a real flag artifact next to the binary flips the run into flag-hunt
+    # mode, the only mode where a strategy-produced flag may be claimed
+    target = tmp_path / "memflag"
+    shutil.copy2(autopwn_samples["memflag"], target)
+    return target
+
+
 def test_solve_memflag_end_to_end(monkeypatch, autopwn_samples):
     _no_evidence(monkeypatch)
     res = solve(str(autopwn_samples["memflag"]), budget_s=40)
     assert res.success and res.strategy == "emulate"
-    assert res.flag == "flag{MEMbuilt_42}"
+    # mechanism mode: no remote or real artifact exists, so the runtime-built
+    # value stays unclaimed even though the exploit completed
+    assert res.flag is None
     assert res.attempts[0]["strategy"] == "emulate"
 
 
@@ -77,7 +89,9 @@ def test_solve_accepts_a_short_flag_shaped_candidate(monkeypatch, tmp_path, auto
         "emulate_for_flag",
         lambda *a, **k: strat_emulate.EmulateResult(True, flag="FLAG{ok}", reason="emulated"),
     )
-    res = ap.solve(str(autopwn_samples["memflag"]), only=["emulate"], budget_s=10)
+    target = _hunt_target(tmp_path, autopwn_samples)
+    (tmp_path / "flag.txt").write_text("FLAG{ok}\n", encoding="utf-8")
+    res = ap.solve(str(target), only=["emulate"], budget_s=10)
     assert res.success and res.flag == "FLAG{ok}"
 
 
@@ -91,7 +105,9 @@ def test_solve_honours_a_custom_flag_pattern(monkeypatch, tmp_path, autopwn_samp
         "emulate_for_flag",
         lambda *a, **k: strat_emulate.EmulateResult(True, flag="SERIAL-424242", reason="emulated"),
     )
-    res = ap.solve(str(autopwn_samples["memflag"]), only=["emulate"], budget_s=10, flag_pattern=r"SERIAL-\d+")
+    target = _hunt_target(tmp_path, autopwn_samples)
+    (tmp_path / "flag.txt").write_text("SERIAL-424242\n", encoding="utf-8")
+    res = ap.solve(str(target), only=["emulate"], budget_s=10, flag_pattern=r"SERIAL-\d+")
     assert res.success and res.flag == "SERIAL-424242"
 
 
@@ -106,7 +122,9 @@ def test_solve_preserves_angr_verified_confidence(monkeypatch, tmp_path, autopwn
         "solve_with_angr",
         lambda *a, **k: strat_angr.AngrResult(True, flag="SYN{dead}", confidence="verified"),
     )
-    res = ap.solve(str(autopwn_samples["memflag"]), only=["angr"], budget_s=10)
+    target = _hunt_target(tmp_path, autopwn_samples)
+    (tmp_path / "flag.txt").write_text("SYN{dead}\n", encoding="utf-8")
+    res = ap.solve(str(target), only=["angr"], budget_s=10)
     assert res.success and res.flag == "SYN{dead}" and res.strategy == "angr"
     assert res.attempts[-1]["confidence"] == "verified"
 
@@ -122,7 +140,9 @@ def test_solve_preserves_angr_shape_only_confidence_on_a_recovered_flag(monkeypa
         "solve_with_angr",
         lambda *a, **k: strat_angr.AngrResult(True, flag="flag{junk}", confidence="shape-only"),
     )
-    res = ap.solve(str(autopwn_samples["memflag"]), only=["angr"], budget_s=10)
+    target = _hunt_target(tmp_path, autopwn_samples)
+    (tmp_path / "flag.txt").write_text("flag{junk}\n", encoding="utf-8")
+    res = ap.solve(str(target), only=["angr"], budget_s=10)
     assert res.success and res.flag == "flag{junk}"
     assert res.attempts[-1]["confidence"] == "shape-only"
 
@@ -137,7 +157,9 @@ def test_solve_finish_solved_default_still_applies_to_a_non_angr_strategy(monkey
         "emulate_for_flag",
         lambda *a, **k: strat_emulate.EmulateResult(ok=True, flag="flag{nonangr}", stdout=b"flag{nonangr}"),
     )
-    res = ap.solve(str(autopwn_samples["memflag"]), only=["emulate"], budget_s=10)
+    target = _hunt_target(tmp_path, autopwn_samples)
+    (tmp_path / "flag.txt").write_text("flag{nonangr}\n", encoding="utf-8")
+    res = ap.solve(str(target), only=["emulate"], budget_s=10)
     assert res.success and res.flag == "flag{nonangr}"
     assert res.attempts[0]["confidence"] == "solved"
 
