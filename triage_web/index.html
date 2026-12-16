@@ -1082,6 +1082,39 @@
       color: var(--text-muted);
     }
 
+    /* Plan flow: strategies as data, punctuation quiet */
+    #panel-auto .planflow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 6px;
+      row-gap: 2px;
+      font-family: var(--font-mono);
+      font-size: var(--fs-sm);
+      line-height: 1.6;
+    }
+
+    #panel-auto .planflow .lbl {
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
+    #panel-auto .planflow .step {
+      white-space: nowrap;
+    }
+
+    #panel-auto .planflow .st {
+      color: var(--accent);
+    }
+
+    #panel-auto .planflow .sc {
+      color: var(--text-muted);
+    }
+
+    #panel-auto .planflow .arr {
+      color: var(--text-dim);
+    }
+
     /* ── Tables (Ghidra Listing style) ──────────────────────── */
     .dtable {
       width: 100%;
@@ -3765,9 +3798,14 @@ function onShowAuto() { }
             (capaN ? '\ncapa: ' + capaN + ' capabilities (' + (rc.capa || []).slice(0, 6).join(', ') + (capaN > 6 ? ', …' : '') + ')' : '')
             : '';
         } else if (ev.kind === 'plan') {
-          const names = (ev.plan || []).map(p => p.name + '(' + p.score + ')').join(' → ');
-          planEl.textContent += (planEl.textContent ? '\n' : '') + 'Plan: ' + (names || '(no strategy applies)');
-          statusEl.textContent = 'Running ' + (ev.plan || []).length + ' strateg' + ((ev.plan || []).length === 1 ? 'y' : 'ies') + '…';
+          const plan = ev.plan || [];
+          const line = document.createElement('div');
+          line.className = 'planflow';
+          line.innerHTML = '<span class="lbl">Plan</span>' + (plan.length
+            ? plan.map(p => '<span class="step"><span class="st">' + esc(p.name) + '</span><span class="sc">(' + esc(String(p.score)) + ')</span></span>').join('<span class="arr">→</span>')
+            : '<span class="sc">(no strategy applies)</span>');
+          planEl.appendChild(line);
+          statusEl.textContent = 'Running ' + plan.length + ' strateg' + (plan.length === 1 ? 'y' : 'ies') + '…';
         } else if (ev.kind === 'strategy_start') {
           statusEl.textContent = 'Running ' + ev.name + '  (' + (ev.index + 1) + '/' + ev.total + ')…';
           const div = document.createElement('div');
