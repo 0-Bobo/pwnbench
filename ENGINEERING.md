@@ -236,7 +236,10 @@ development tool and is not part of the runtime package.
   mismatches with both sides.
 
 Measured on 72 x86-64 ELF binaries, 2,447,903 Ghidra instructions:
-2,428,769 agree, 99.218%. The fixture test
+2,431,841 agree, 99.344%. The local dumps for this measurement come from the
+committed `dump_local.py`, which records each instruction's opcode bytes;
+dumps produced by older revisions of that script lack the descriptor and
+measure 99.218% on the same corpus. The fixture test
 (`tests/test_pcode_fixture.py`) pins the same agreement on
 `samples/keycheck` against a committed Ghidra dump
 (`tests/fixtures/keycheck_ghidra.json`) so the invariant holds in `pytest`
@@ -259,7 +262,7 @@ Listed residuals, measured, not fixed:
 | `*.REP` string ops | 0/1042 | Ghidra lowers them to a `CBRANCH` loop via callother machinery the lifter does not model |
 | CPUID | 0/35 | same callother-driven expansion |
 | PSHUFD | 2/61 | the shuffle immediate becomes computed selector constants inside Ghidra's op sequence; each order needs its own template |
-| MOVZX | 26328/27814 | partial coverage across width pairs |
+| MOVZX | 26369/27814 | partial coverage across width pairs |
 | IMUL | 2354/2772 | three-operand forms partially covered |
 | x87 compare/move forms | scattered | FCOMIP 0/16, FSTP 174/200, FXCH 27/32 |
 
