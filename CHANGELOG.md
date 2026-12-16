@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1
+
+Documentation correction, no code change. The v1.1.0 parity figure measured
+local dumps from a `dump_local.py` revision that did not record opcode bytes;
+the committed dumper does, and the same shipped lifter measures 99.344%
+(2,431,841 of 2,447,903). ENGINEERING.md §7 carries the corrected number and
+refreshed residuals; the corpus benchmark now reports 18/18 targets completed,
+10 flagged, 8 honest no-flag finishes.
+
 ## 1.1.0
 
 The p-code lifter is rewritten table-driven from committed Ghidra 12.2 dumps:
