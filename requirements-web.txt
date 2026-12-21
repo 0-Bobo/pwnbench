@@ -25,7 +25,7 @@ z3-solver>=4.12              # constraint solving; angr_* solver scripts
 angr>=9.2                    # symbolic execution solver scripts (heavy)
 bitstring<5                  # angr's pyvex lifter uses bitstring.ConstBitStream, removed in 5.0's rewrite
 unicorn>=2.0                 # CPU emulation; unicorn_emulate_func solver
-flare-capa>=7.0              # /api/capa capability detection endpoint
+flare-capa>=10.0.0              # /api/capa capability detection endpoint
 r2pipe>=1.7                  # radare2 bridge (needs the radare2 binary on PATH)
 
 # Triton (concolic / taint / deobfuscation): drives the triton_solve_flag solver.

@@ -25,7 +25,7 @@ analysis = [
   "angr>=9.2,<10",
   "bitstring<5",              # angr's pyvex lifter uses bitstring.ConstBitStream, removed in 5.0's rewrite
   "unicorn>=2.0",
-  "flare-capa>=7.0",
+  "flare-capa>=10.0.0",
   "r2pipe>=1.7",
   # Triton (concolic / taint / deobfuscation) - drives the triton_solve_flag solver.
   "triton-library>=0.9",
