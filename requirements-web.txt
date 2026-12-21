@@ -16,7 +16,7 @@ capstone>=5.0                # disassembly engine (hard requirement)
 
 # ── Binary parsing (install at least one; both recommended) ───────────
 pyelftools>=0.29             # ELF
-pefile>=2023.2.7             # PE
+pefile>=2024.8.26             # PE
 
 # ── Optional analysis features ───────────────────────────────────────
 lief>=0.14                   # richer ELF/PE parsing, extra protections
