@@ -10,7 +10,7 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.27",
   "python-multipart>=0.0.9",
-  "capstone>=5.0",
+  "capstone>=5.0.9",
   "pyelftools>=0.29",
   "pefile>=2023.2.7",
 ]
