@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.2
+
+Two fixes out of a 100-challenge Google-CTF autopwn sweep.
+
+Loading statically linked ELFs whose `.rela.plt` section links to the null
+symbol table raised `'NullSection' object has no attribute 'get_symbol'`;
+all three relocation walks (loader PLT map, heap strategy GOT slots,
+emulation GOT targets) now share one `reloc_symtab()` helper that rejects
+non-symbol sections. Twelve sweep challenges that failed to load load fine.
+
+`extract_flags` matched printf format templates baked into binaries: the
+sweep "solved" two challenges with `CTF{%016llx}` and `CTF{%s}`. A brace
+body made up solely of printf conversion directives is now rejected, while
+percent-shaped real flags (`CTF{50%_off}`) still pass.
+
+`angr` and `z3` can abort the whole process from native code, which took
+the server down mid-solve. Solver calls now run in a throwaway child
+interpreter (`registry.solver_call` + `autopwn/worker.py`): a child that
+dies hard or overstays its budget returns a typed failure instead of a
+crash. ret2win keeps its orchestration in process and isolates only its
+symbolic offset probe. Solver children prefer a native-FS mirror venv
+(`~/triage-solver-venv` or `TRIAGE_SOLVER_PYTHON`); under WSL that cuts
+`angr` imports from ~12s to ~4s per child.
+
 ## 1.1.1
 
 Documentation correction plus Status-panel install fixes. The v1.1.0 parity figure measured
