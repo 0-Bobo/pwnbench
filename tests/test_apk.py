@@ -376,6 +376,82 @@ def test_detect_signing_block_implausible_size_degrades_honestly() -> None:
     assert note is not None and "implausible" in note
 
 
+def test_manifest_uses_sdk_skips_attributes_that_resolve_to_none() -> None:
+    # a uses-sdk attribute with no raw string and an unknown value type resolves
+    # to None: it must be skipped without poisoning the sdk fields around it
+    ns = _NS
+    elements = [
+        _start_element(0, [(-1, 1, 2, 3, 2)]),
+        _start_element(13, [(ns, 14, -1, 0x00, 21), (ns, 15, -1, 0x10, 33)]),  # minSdk unresolvable
+        _end_element(13),
+        _end_element(0),
+    ]
+    info = apk.parse_manifest(
+        _axml_bytes([_pool_chunk(_MANIFEST_STRINGS), _resmap_chunk(_manifest_resmap()), *elements])
+    )
+    assert info.min_sdk is None
+    assert info.target_sdk == "33"
+
+
+def test_manifest_component_cap_degrades_to_an_error_note(monkeypatch) -> None:
+    ns = _NS
+    monkeypatch.setattr(apk, "MAX_MANIFEST_COMPONENTS", 2)
+    services = []
+    for _ in range(3):
+        services.append(_start_element(18, [(ns, 6, 19, 3, 19)]))
+        services.append(_end_element(18))
+    elements = [_start_element(0, [(-1, 1, 2, 3, 2)]), *services, _end_element(0)]
+    info = apk.parse_manifest(
+        _axml_bytes([_pool_chunk(_MANIFEST_STRINGS), _resmap_chunk(_manifest_resmap()), *elements])
+    )
+    assert len(info.components) == 2
+    assert "component cap (2) reached" in (info.error or "")
+
+
+def test_detect_signing_block_on_empty_file_reports_nothing() -> None:
+    assert apk.detect_signing_block(lambda _o, _l: b"", 0) == (False, False, None)
+
+
+def test_detect_signing_block_degrades_on_short_eocd_read() -> None:
+    blob, _ = _fake_signed_file([_sig_pair(apk._APK_SIG_SCHEME_V2)])
+
+    def short_read(offset: int, length: int) -> bytes:
+        return blob[offset : offset + length - 1]  # every read comes back one byte short
+
+    assert apk.detect_signing_block(short_read, len(blob)) == (
+        False,
+        False,
+        "short read locating the EOCD - v2/v3 unknown",
+    )
+
+
+def test_detect_signing_block_degrades_when_no_eocd_magic() -> None:
+    assert apk.detect_signing_block(lambda _o, _l: b"\x00" * 512, 512) == (
+        False,
+        False,
+        "EOCD not found - v2/v3 unknown",
+    )
+
+
+def test_detect_signing_block_degrades_on_unreadable_body() -> None:
+    pairs = _sig_pair(apk._APK_SIG_SCHEME_V2)
+    blob, cd_offset = _fake_signed_file([pairs])
+    block_size = len(pairs) + 24  # the footer's u64 size excludes the first size field
+    body_span = (cd_offset - block_size, block_size - apk._SIGNING_FOOTER_LEN)
+
+    def read_span(offset: int, length: int) -> bytes:
+        chunk = blob[offset : offset + length]
+        if (offset, length) == body_span:
+            return chunk[:-1]  # only the body read comes back short
+        return chunk
+
+    assert apk.detect_signing_block(read_span, len(blob)) == (
+        False,
+        False,
+        "signing block body unreadable - schemes unknown",
+    )
+
+
 def test_detect_signing_block_truncated_pair_table_degrades_honestly() -> None:
     bad_pair = struct.pack("<Q", 0xFFFF) + struct.pack("<I", apk._APK_SIG_SCHEME_V3)
     blob, _ = _fake_signed_file([_sig_pair(apk._APK_SIG_SCHEME_V2), bad_pair])

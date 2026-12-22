@@ -15,10 +15,6 @@ back to live).
 from __future__ import annotations
 
 
-def _heap_key(row: dict) -> tuple[str, str]:
-    return (row.get("lo"), row.get("hi"))
-
-
 def _region_key(row: dict) -> tuple[str, str, str]:
     return (row.get("lo"), row.get("hi"), row.get("path"))
 

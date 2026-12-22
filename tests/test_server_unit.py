@@ -720,6 +720,32 @@ def test_capa_phase_check_stops_before_the_expensive_call(app_client, monkeypatc
     assert "find_capabilities" not in called, "a cancelled run must not start the analysis"
 
 
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+def test_capa_stops_before_the_extractor_when_cancel_lands_during_signatures(
+    app_client, monkeypatch, tmp_path, crackme_path
+) -> None:
+    called = []
+
+    def resetting_signatures(*_a, **_k):
+        called.append("get_default_signatures")
+        server._session.reset()  # unload lands between signatures and extractor build
+        return []
+
+    def exploding_extractor(*_a, **_k):
+        called.append("get_extractor")
+        raise AssertionError("must not be reached")
+
+    _install_fake_capa(monkeypatch, tmp_path, get_rules=lambda _paths: object())
+    monkeypatch.setattr(sys.modules["capa.main"], "get_default_signatures", resetting_signatures, raising=False)
+    monkeypatch.setattr(sys.modules["capa.loader"], "get_extractor", exploding_extractor)
+    app_client.post("/api/load", data={"path": str(crackme_path)})
+    r = app_client.post("/api/capa")
+    assert r.status_code == 400
+    assert "cancelled" in r.json()["detail"]
+    assert "get_extractor" not in called, "a cancelled run must not start building the extractor"
+
+
 def test_malformed_hex_vaddr_is_400_not_500(app_client, sample_path) -> None:
     app_client.post("/api/load", data={"path": str(sample_path)})
     r = app_client.get("/api/disasm", params={"vaddr": "not-hex"})

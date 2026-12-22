@@ -1890,8 +1890,6 @@ def api_capa():
     _session.capa_cancel = cancel
 
     try:
-        if cancel.is_set():
-            raise HTTPException(400, "Capa cancelled: the binary was unloaded")
         rules = capa.rules.get_rules([rules_dir])
         sigpaths = capa.main.get_default_signatures()
         if cancel.is_set():
