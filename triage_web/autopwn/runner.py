@@ -26,6 +26,15 @@ _FLAG_PATTERNS: tuple[str, ...] = (
     r"[A-Za-z0-9_]{2,32}\{[0-9A-Za-z_@!?.$%#*-]{4,160}\}",
 )
 
+# A brace body made up solely of printf conversion directives ("%016llx",
+# "%s", "%d %s", "%%") is a format template baked into the binary, not a
+# flag; every pattern that allows '%' matched these during the Google-CTF
+# sweep and two challenges were "solved" with them.
+_PRINTF_TEMPLATE = re.compile(
+    r"^(?:\s|%[-+ #0]*[\d*]*(?:\.\d+|\.\*)?(?:hh|h|ll|l|j|z|t|L)?"
+    r"[diouxXeEfFgGaAcspn%])+$"
+)
+
 
 @dataclass
 class ProcResult:
@@ -90,6 +99,9 @@ def extract_flags(data: bytes | str, extra_pattern: str | None = None) -> list[s
     for pat in patterns:
         for m in re.finditer(pat, text):
             hit = m.group(0).strip()
+            braced = re.match(r"^[^{}]*\{([^{}]*)\}$", hit)
+            if braced and _PRINTF_TEMPLATE.match(braced.group(1)):
+                continue
             if hit not in seen:
                 seen[hit] = None
     return list(seen)

@@ -34,6 +34,32 @@ def test_extract_flags_honours_a_custom_pattern():
     assert extract_flags(b"ACME-SECRET-9", r"ACME-[A-Z0-9-]+")[0] == "ACME-SECRET-9"
 
 
+@pytest.mark.parametrize(
+    ("blob",),
+    [
+        (b'printf("CTF{%016llx}", v);',),
+        (b'printf("CTF{%s}", buf);',),
+        (b"CTF{%d %s}",),
+        (b"flag{%%}",),
+    ],
+)
+def test_extract_flags_rejects_printf_templates(blob):
+    # Format directives baked into binaries are flag-shaped strings, not
+    # flags; the Google-CTF sweep solved two challenges with these.
+    assert extract_flags(blob) == []
+
+
+@pytest.mark.parametrize(
+    ("blob", "want"),
+    [
+        (b"CTF{50%_off}", "CTF{50%_off}"),
+        (b"CTF{%n0t_a_f0rmat}", "CTF{%n0t_a_f0rmat}"),
+    ],
+)
+def test_extract_flags_keeps_percent_shaped_flags(blob, want):
+    assert extract_flags(blob)[0] == want
+
+
 def test_procresult_helpers():
     r = ProcResult(0, b"out", b"err", False, 0.1, "cmd", flags=["flag{x}"])
     assert r.best_flag() == "flag{x}"
