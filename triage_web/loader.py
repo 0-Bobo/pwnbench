@@ -41,6 +41,19 @@ except ImportError:
     HAS_CAPSTONE = False
 
 
+def reloc_symtab(elf, rela):
+    """Symbol table a relocation section links to, or None.
+
+    Statically linked ELFs carry .rela.plt whose sh_link is 0 or points at
+    SHT_NULL; pyelftools then hands back a NullSection, which has no
+    get_symbol and blew up every load of such binaries.
+    """
+    symtab = elf.get_section(rela["sh_link"])
+    if symtab is None or symtab["sh_type"] not in ("SHT_DYNSYM", "SHT_SYMTAB"):
+        return None
+    return symtab
+
+
 class BinaryLoader:
     FMT_ELF = "ELF"
     FMT_PE = "PE"
@@ -318,7 +331,9 @@ class BinaryLoader:
             first = plt["sh_addr"] + 0x10
         else:
             return {}
-        dynsym = self._elf.get_section(rela["sh_link"])
+        dynsym = reloc_symtab(self._elf, rela)
+        if dynsym is None:
+            return {}
         addrs: dict[str, int] = {}
         for idx, reloc in enumerate(rela.iter_relocations()):
             name = dynsym.get_symbol(reloc["r_info_sym"]).name

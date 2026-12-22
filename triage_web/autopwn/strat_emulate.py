@@ -16,7 +16,7 @@ from triage_web.autopwn.trace_snapshots import (
     DanglingTracker,
     build_unicorn_snapshot,
 )
-from triage_web.loader import BinaryLoader
+from triage_web.loader import BinaryLoader, reloc_symtab
 
 try:
     import unicorn as _uc
@@ -754,7 +754,7 @@ def _got_targets(ldr) -> dict[int, str]:
     for sec in elf.iter_sections():
         if sec["sh_type"] not in ("SHT_RELA", "SHT_REL"):
             continue
-        symtab = elf.get_section(sec["sh_link"])
+        symtab = reloc_symtab(elf, sec)
         if symtab is None:
             continue
         for rel in sec.iter_relocations():

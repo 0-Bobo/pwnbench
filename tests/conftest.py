@@ -34,6 +34,11 @@ def pe_path() -> Path:
 
 
 @pytest.fixture(scope="session")
+def null_section_reloc_path() -> Path:
+    return SAMPLES / "null_section_reloc" / "check"
+
+
+@pytest.fixture(scope="session")
 def vuln_samples() -> dict[str, Path]:
     names = (
         "vuln_pie",

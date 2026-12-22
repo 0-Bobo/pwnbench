@@ -39,7 +39,7 @@ from pathlib import Path
 
 from triage_web.analysis import has_win_name
 from triage_web.autopwn.runner import extract_flags, run_script, stage_dummy_flag, target_kind
-from triage_web.loader import BinaryLoader
+from triage_web.loader import BinaryLoader, reloc_symtab
 
 log = logging.getLogger("triage-web")
 
@@ -266,7 +266,7 @@ def _got_slots(ldr) -> dict[str, int]:
         for sec in elf.iter_sections():
             if not isinstance(sec, RelocationSection) or sec.name not in (".rela.plt", ".rel.plt"):
                 continue
-            symtab = elf.get_section(sec["sh_link"])
+            symtab = reloc_symtab(elf, sec)
             if symtab is None:
                 continue
             for rel in sec.iter_relocations():

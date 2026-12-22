@@ -545,3 +545,15 @@ def test_imports_list_each_versioned_symbol_once(autopwn_samples) -> None:
     assert "read" in names
     assert not [n for n in names if "@" in n and n.split("@")[0] in names]
     assert len(names) == len(set(names))
+
+
+def test_static_elf_with_null_symtab_link_loads(null_section_reloc_path) -> None:
+    # Statically linked ELFs whose .rela.plt sh_link points at the null
+    # section used to crash the load path (NullSection has no get_symbol).
+    ldr = BinaryLoader(str(null_section_reloc_path))
+    try:
+        assert isinstance(ldr.get_imports(), list)
+        assert isinstance(ldr.get_symbols(), list)
+        assert isinstance(ldr._elf_plt_addresses(), dict)
+    finally:
+        ldr.close()
