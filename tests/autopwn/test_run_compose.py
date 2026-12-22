@@ -5,13 +5,30 @@ from __future__ import annotations
 
 def test_run_strategy_dispatches_each_backend(monkeypatch, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_angr, strat_emulate, strat_fmt, strat_keygen, strat_ret2win, strat_uaf
+    from triage_web.autopwn import (
+        registry,
+        strat_angr,
+        strat_emulate,
+        strat_fmt,
+        strat_keygen,
+        strat_ret2win,
+        strat_uaf,
+    )
 
     p = str(autopwn_samples["memflag"])
     monkeypatch.setattr(strat_emulate, "emulate_for_flag", lambda *a, **k: strat_emulate.EmulateResult(True, "flag{e}"))
-    monkeypatch.setattr(strat_angr, "solve_with_angr", lambda *a, **k: strat_angr.AngrResult(True, b"in", "flag{a}"))
-    r2w = strat_ret2win.Ret2WinResult(True, "flag{r}", "win", 1, 8, "s")
-    monkeypatch.setattr(strat_ret2win, "solve_ret2win", lambda *a, **k: r2w)
+    # angr and z3 ship their solver call to a child interpreter
+    # (registry.solver_call); the fake dispatches on the ref. ret2win stays
+    # in process and only its symbolic probe is isolated.
+    fake_results = {
+        "triage_web.autopwn.strat_angr:solve_with_angr": strat_angr.AngrResult(True, b"in", "flag{a}"),
+    }
+    monkeypatch.setattr(registry, "solver_call", lambda ref, result_cls, **k: fake_results.get(ref))
+    monkeypatch.setattr(
+        strat_ret2win,
+        "solve_ret2win",
+        lambda path, **k: strat_ret2win.Ret2WinResult(True, "flag{r}", "win", 1, 8, "s"),
+    )
     monkeypatch.setattr(
         strat_fmt, "solve_format_string", lambda *a, **k: strat_fmt.FmtResult(True, "flag{f}", script="s")
     )
@@ -21,8 +38,8 @@ def test_run_strategy_dispatches_each_backend(monkeypatch, autopwn_samples):
     monkeypatch.setattr(strat_uaf, "solve_uaf", lambda *a, **k: uf)
     from triage_web.autopwn import strat_brute, strat_z3
 
-    monkeypatch.setattr(
-        strat_z3, "solve_z3", lambda *a, **k: strat_z3.Z3Result(True, flag="flag{z}", key="c0de", win="win")
+    fake_results["triage_web.autopwn.strat_z3:solve_z3"] = strat_z3.Z3Result(
+        True, flag="flag{z}", key="c0de", win="win"
     )
     monkeypatch.setattr(
         strat_brute, "solve_brute", lambda *a, **k: strat_brute.BruteResult(True, flag="flag{b}", key="ab")
@@ -46,7 +63,7 @@ def test_run_ret2win_composes_recovered_finding_with_the_no_flag_reason(monkeypa
     monkeypatch.setattr(
         strat_ret2win,
         "solve_ret2win",
-        lambda *a, **k: strat_ret2win.Ret2WinResult(
+        lambda path, **k: strat_ret2win.Ret2WinResult(
             ok=False, win="win", win_addr=0x401234, offset=72, script="s", reason="exploit ran but produced no flag"
         ),
     )
@@ -65,7 +82,9 @@ def test_run_ret2win_falls_back_to_reason_when_nothing_recovered(monkeypatch, au
     monkeypatch.setattr(
         strat_ret2win,
         "solve_ret2win",
-        lambda *a, **k: strat_ret2win.Ret2WinResult(ok=False, reason='no win function / system("/bin/sh") site found'),
+        lambda path, **k: strat_ret2win.Ret2WinResult(
+            ok=False, reason='no win function / system("/bin/sh") site found'
+        ),
     )
     att = ap._run_strategy("ret2win", str(autopwn_samples["memflag"]), None, 30)
     assert not att.ok
@@ -80,7 +99,7 @@ def test_run_ret2win_composes_win_without_offset_when_only_win_is_recovered(monk
     monkeypatch.setattr(
         strat_ret2win,
         "solve_ret2win",
-        lambda *a, **k: strat_ret2win.Ret2WinResult(
+        lambda path, **k: strat_ret2win.Ret2WinResult(
             ok=False, win="win", win_addr=0x401234, offset=None, reason="could not determine the overflow offset"
         ),
     )
@@ -125,12 +144,12 @@ def test_run_keygen_composes_the_recovered_key_with_the_no_flag_reason(monkeypat
 
 def test_run_z3_composes_the_recovered_key_with_the_no_flag_reason(monkeypatch, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_z3
+    from triage_web.autopwn import registry, strat_z3
 
     monkeypatch.setattr(
-        strat_z3,
-        "solve_z3",
-        lambda *a, **k: strat_z3.Z3Result(
+        registry,
+        "solver_call",
+        lambda ref, result_cls, **k: strat_z3.Z3Result(
             ok=True,
             key="c0de",
             key_int=0xC0DE,

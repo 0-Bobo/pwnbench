@@ -55,17 +55,17 @@ def test_solve_recovers_elf64_crackme_end_to_end(crackme_path):
 
 def test_run_angr_tries_symbolic_argv_only_after_stdin_fails(monkeypatch, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_angr
+    from triage_web.autopwn import registry, strat_angr
 
     calls = []
 
-    def fake(_path, *, use_argv=False, **_k):
-        calls.append(use_argv)
-        if use_argv:
+    def fake(ref, result_cls, **kwargs):
+        calls.append(kwargs.get("use_argv", False))
+        if kwargs.get("use_argv"):
             return strat_angr.AngrResult(True, stdin=b"X", flag="flag{argv}", stdout=b"ok\n")
         return strat_angr.AngrResult(False, reason="no success state reached")
 
-    monkeypatch.setattr(strat_angr, "solve_with_angr", fake)
+    monkeypatch.setattr(registry, "solver_call", fake)
     att = ap._run_strategy("angr", str(autopwn_samples["memflag"]), None, 10)
     assert calls == [False, True]
     assert att.ok and att.flag == "flag{argv}"
@@ -74,10 +74,10 @@ def test_run_angr_tries_symbolic_argv_only_after_stdin_fails(monkeypatch, autopw
 
 def test_run_angr_reports_both_attempts_failed(monkeypatch, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_angr
+    from triage_web.autopwn import registry, strat_angr
 
     monkeypatch.setattr(
-        strat_angr, "solve_with_angr", lambda *a, **k: strat_angr.AngrResult(False, reason="no success state")
+        registry, "solver_call", lambda ref, result_cls, **k: strat_angr.AngrResult(False, reason="no success state")
     )
     att = ap._run_strategy("angr", str(autopwn_samples["memflag"]), None, 10)
     assert not att.ok
@@ -115,12 +115,12 @@ def test_grade_confidence_flags_a_complete_unpatterned_flag_as_needs_replay():
 
 def test_run_angr_threads_confidence_into_the_attempt(monkeypatch, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_angr
+    from triage_web.autopwn import registry, strat_angr
 
     monkeypatch.setattr(
-        strat_angr,
-        "solve_with_angr",
-        lambda *a, **k: strat_angr.AngrResult(True, flag="flag{x}", confidence="verified"),
+        registry,
+        "solver_call",
+        lambda ref, result_cls, **k: strat_angr.AngrResult(True, flag="flag{x}", confidence="verified"),
     )
     att = ap._run_strategy("angr", str(autopwn_samples["memflag"]), None, 10)
     assert att.ok and att.confidence == "verified"

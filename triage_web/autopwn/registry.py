@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import multiprocessing
+import os
 import queue
 import re
 import threading
@@ -541,24 +543,34 @@ def _run_uncalled_fn(ctx: RunCtx) -> Attempt:
 
 
 def _run_angr(ctx: RunCtx) -> Attempt:
-    from triage_web.autopwn.strat_angr import solve_with_angr
+    from triage_web.autopwn.strat_angr import AngrResult
 
     angr_budget = min(90.0, ctx.remaining)
     budget = int(max(4000, angr_budget * 300))
     deadline = time.monotonic() + angr_budget
-    r = solve_with_angr(
-        ctx.path, flag_pattern=ctx.flag_pattern, step_budget=budget, timeout=angr_budget, cancel=ctx.cancel
+    r = solver_call(
+        "triage_web.autopwn.strat_angr:solve_with_angr",
+        AngrResult,
+        cancel=ctx.cancel,
+        budget=angr_budget,
+        path=ctx.path,
+        flag_pattern=ctx.flag_pattern,
+        step_budget=budget,
+        timeout=angr_budget,
     )
     tried_argv = False
     if not r.ok and not (ctx.cancel is not None and ctx.cancel.is_set()):
         remaining_for_argv = max(0.0, deadline - time.monotonic())
-        r2 = solve_with_angr(
-            ctx.path,
+        r2 = solver_call(
+            "triage_web.autopwn.strat_angr:solve_with_angr",
+            AngrResult,
+            cancel=ctx.cancel,
+            budget=remaining_for_argv,
+            path=ctx.path,
             flag_pattern=ctx.flag_pattern,
             step_budget=budget,
             use_argv=True,
             timeout=remaining_for_argv,
-            cancel=ctx.cancel,
         )
         tried_argv = True
         if r2.ok:
@@ -751,9 +763,15 @@ def _run_argv_transform(ctx: RunCtx) -> Attempt:
 
 
 def _run_z3(ctx: RunCtx) -> Attempt:
-    from triage_web.autopwn.strat_z3 import solve_z3
+    from triage_web.autopwn.strat_z3 import Z3Result
 
-    r = solve_z3(ctx.path)
+    r = solver_call(
+        "triage_web.autopwn.strat_z3:solve_z3",
+        Z3Result,
+        cancel=ctx.cancel,
+        budget=60.0,
+        path=ctx.path,
+    )
     finding = f"key={r.key!r} → {r.win}" if r.key is not None else None
     return Attempt("z3", bool(r.flag), 0.0, _detail(finding, r.reason), r.flag, r.script)
 
@@ -1425,6 +1443,107 @@ def run_strategy(name: str, ctx: RunCtx) -> Attempt:
     if strat is None:
         return Attempt(name, False, 0.0, f"unknown strategy {name!r}")
     return strat.run(ctx)
+
+
+# A child interpreter never gets more than this, even when ctx.remaining
+# is huge: a runaway symbolic execution must not hold a worker slot open
+# for the whole session budget.
+_ISOLATED_CAP = 300.0
+
+
+def solver_call(
+    ref: str,
+    result_cls: type | None,
+    *,
+    cancel: threading.Event | None = None,
+    budget: float | None = None,
+    **kwargs,
+):
+    """Run one named solver callable in a child interpreter.
+
+    angr and z3 abort the whole interpreter from native code, so the
+    strategies that lean on them keep their orchestration here and ship only
+    the solver call out: `ref` names the callable ("module:func"), result_cls
+    is the dataclass the call returns. A child that dies hard (native abort,
+    OOM kill) or overstays `timeout` comes back as a failed result instead of
+    taking out the server; `cancel` kills the child.
+
+    With result_cls=None the call returns the plain decoded value (int, str,
+    dict, ...) and every failure path — timeout, refusal, hard death,
+    malformed output — folds to None instead of a typed result.
+    """
+    from triage_web.autopwn import worker
+    from triage_web.autopwn.runner import run_script
+
+    payload = {"ref": ref, "kwargs": worker._encode(kwargs)}
+    budget = max(1.0, min(budget or _ISOLATED_CAP, _ISOLATED_CAP))
+    # The payload rides in the script source: run_script feeds the child's
+    # code through a heredoc, so the child's own stdin is the already-consumed
+    # heredoc stream and cannot carry data.
+    src = (
+        "import json\n"
+        "from triage_web.autopwn.worker import run_solver_payload\n"
+        f"run_solver_payload(json.loads({json.dumps(json.dumps(payload))}))\n"
+    )
+    proc = run_script(src, timeout=budget, cancel=cancel, python=_fast_child_python())
+    if proc.timed_out:
+        return None if result_cls is None else result_cls(False, reason=f"isolated solver timed out after {budget:g}s")
+    if not proc.runnable:
+        reason = proc.stderr.decode("utf-8", "replace")[:200] or "isolated solver refused"
+        return None if result_cls is None else result_cls(False, reason=reason)
+    parsed = None
+    if result_cls is None:
+        # Raw mode: the probe answers with plain JSON (int, null, ...), so
+        # any parseable stdout line counts; a bare `null` is a real answer.
+        for line in reversed(proc.text.splitlines()):
+            try:
+                parsed = json.loads(line.strip())
+                break
+            except ValueError:
+                continue
+    else:
+        for line in reversed(proc.text.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    parsed = json.loads(line)
+                    break
+                except ValueError:
+                    continue
+    if parsed is None:
+        # No JSON answer means the child died hard: native abort, OOM kill,
+        # or interpreter teardown. That is the contained crash this wrapper
+        # exists to absorb.
+        rc = proc.returncode
+        return (
+            None
+            if result_cls is None
+            else result_cls(False, reason=f"isolated worker died (rc={rc}) — native solver crash contained")
+        )
+    result = worker._decode(parsed)
+    if result_cls is None:
+        return result
+    if not isinstance(result, result_cls):
+        return result_cls(False, reason=f"malformed worker result: {str(parsed)[:120]}")
+    return result
+
+
+def _fast_child_python() -> str | None:
+    """Interpreter for solver children: a native-side venv mirror when present.
+
+    Solver children re-import the heavy native stacks (angr, z3, capstone) on
+    every run. When the repo venv sits on a slow mount — /mnt/c under WSL —
+    those imports cost 10s+ of filesystem wait each time, which is enough to
+    blow an attempt's watchdog slice. A native-FS mirror venv (~/
+    triage-solver-venv, same packages) cuts them to seconds. TRIAGE_SOLVER_
+    PYTHON overrides the location; without either, children use the repo
+    interpreter.
+    """
+    env = os.environ.get("TRIAGE_SOLVER_PYTHON")
+    if env:
+        return env
+    candidate = os.path.join(os.path.expanduser("~"), "triage-solver-venv", "bin", "python")
+    return candidate if os.path.isfile(candidate) else None
 
 
 def is_remote_capable(name: str) -> bool:

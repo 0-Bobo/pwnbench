@@ -343,6 +343,7 @@ def test_description_md_remote_puts_the_run_in_flag_hunt_mode(tmp_path):
     plain_dir = tmp_path / "plain_dir"
     plain_dir.mkdir()
     assert ap._flag_hunt_target(str(_write_target(plain_dir, name="plain")), None) is False
+    assert ap._flag_hunt_target(None, None) is False  # no path, no remote: nothing to hunt
 
 
 # --- RemoteSession + pop_shell_and_read_flag (Task B) -------------------------
@@ -427,6 +428,130 @@ def test_pop_shell_reads_flag_without_banner():
     finally:
         session.close()
         server.close()
+
+
+class _ScriptedSock:
+    """Socket stand-in for the transport-failure branches: recv pops scripted
+    results (an exception raises, bytes return), then keeps timing out so the
+    deadline logic runs its course."""
+
+    def __init__(self, recvs, send_error=False, shutdown_error=False, close_error=False):
+        self._recvs = list(recvs)
+        self._send_error = send_error
+        self._shutdown_error = shutdown_error
+        self._close_error = close_error
+
+    def recv(self, _n):
+        if self._recvs:
+            item = self._recvs.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        raise TimeoutError()
+
+    def sendall(self, _payload):
+        if self._send_error:
+            raise OSError("transport died on send")
+
+    def shutdown(self, _how):
+        if self._shutdown_error:
+            raise OSError("already dead")
+
+    def close(self):
+        if self._close_error:
+            raise OSError("close refuses too")
+
+
+def test_recv_until_marks_eof_on_transport_error_and_peer_close():
+    session = RemoteSession()
+    session._sock = _ScriptedSock([OSError("reset by peer")])
+    session.deadline = time.monotonic() + 5.0
+    assert session.recv_until(b"x", timeout=2.0) == b""
+    assert session.eof is True
+
+    session = RemoteSession()
+    session._sock = _ScriptedSock([b""])
+    session.deadline = time.monotonic() + 5.0
+    assert session.recv_until(b"x", timeout=2.0) == b""
+    assert session.eof is True
+
+
+def test_recv_until_stops_when_the_session_closes_mid_loop():
+    session = RemoteSession()
+    session.deadline = time.monotonic() + 5.0
+
+    class _VanishingSock:
+        def recv(self, _n):
+            session._sock = None  # transport torn down underneath the read loop
+            return b"noise"
+
+    session._sock = _VanishingSock()
+    assert session.recv_until(b"x", timeout=2.0) == b"noise"
+
+
+def test_drain_stops_when_peer_closes_and_when_session_is_closed():
+    session = RemoteSession()
+    session._sock = _ScriptedSock([b""])
+    session.deadline = time.monotonic() + 5.0
+    assert session.drain(timeout=2.0) == b""
+    assert session.eof is True
+    assert session.drain(timeout=2.0) == b""  # already-closed session: immediate stop
+    session.close()
+    assert session.drain(timeout=2.0) == b""  # closed session: sock gone, stop before recv
+
+
+def test_send_line_marks_eof_and_reraises_on_transport_error():
+    session = RemoteSession()
+    session._sock = _ScriptedSock([], send_error=True)
+    with pytest.raises(OSError):
+        session.send_line(b"id")
+    assert session.eof is True
+
+
+def test_close_swallows_shutdown_and_close_failures():
+    session = RemoteSession()
+    session._sock = _ScriptedSock([], shutdown_error=True, close_error=True)
+    session.close()  # must not raise even when both calls fail
+    assert session._sock is None
+
+
+def test_session_context_manager_closes_on_exit():
+    with RemoteSession() as session:
+        session._sock = _ScriptedSock([])
+    assert session._sock is None
+
+
+def test_pop_shell_reports_transport_failure_in_reason():
+    # recv_until absorbs recv-side transport errors (eof + empty buffer), so the
+    # OSError that reaches pop_shell's handler comes from send_line in a follow-up
+    session = RemoteSession()
+    session._sock = _ScriptedSock([b"plain banner"], send_error=True)
+    session.deadline = time.monotonic() + 5.0
+    res = pop_shell_and_read_flag(session, timeout=2.0)
+    assert res.ok is False
+    assert res.flag is None
+    assert "transport died on send" in res.reason
+
+
+def test_pop_shell_sees_banner_but_no_flag_output():
+    session = RemoteSession()
+    session._sock = _ScriptedSock([b"$ ", OSError()])  # transport dies on the first follow-up drain
+    session.deadline = time.monotonic() + 0.5  # short deadline burns the follow-up loop fast
+    res = pop_shell_and_read_flag(session, timeout=2.0)
+    assert res.ok is False
+    assert res.shell_seen is True
+    assert res.reason == "shell detected but no flag-pattern output came back"
+
+
+def test_pop_shell_without_banner_loses_the_transport_mid_followup():
+    session = RemoteSession()
+    session._sock = _ScriptedSock([b"plain banner", OSError("reset")])
+    session.deadline = time.monotonic() + 5.0
+    res = pop_shell_and_read_flag(session, timeout=2.0)
+    assert res.ok is False
+    assert res.shell_seen is False
+    assert res.reason == "no shell banner detected and no flag-pattern output from the follow-up commands"
+    assert b"plain banner" in res.transcript
 
 
 def test_replay_sends_payload_and_collects_remote_flag():

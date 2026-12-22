@@ -143,6 +143,28 @@ inside each strategy's own `_run_*` function, never at module load, so
 asking for a recon-only plan or opening the Engines panel never pays the
 cost of importing five optional packages it isn't going to use.
 
+### The native solver calls run in a throwaway interpreter
+
+`angr` and `z3` can abort the whole process from native code (a Z3
+`UNEXPECTED CODE WAS REACHED` is an access violation, not an exception),
+which used to take the server down mid-solve. So the server keeps its
+orchestration and ships only the solver call itself to a child interpreter
+(`registry.solver_call`): arguments and the result dataclass cross the
+process boundary as JSON (`autopwn/worker.py`), and a child that dies hard
+or overstays its budget comes back as a typed failure instead of a crash.
+`ret2win` stays in process — its only native-solver code is the symbolic
+offset probe, and that probe alone is isolated; when the probe fails, the
+overflow-site heuristic still answers.
+
+The child costs an interpreter boot plus imports on every run, and under
+WSL a repo venv on `/mnt/c` makes those imports crawl (~12s for `angr`
+over the 9p boundary). `~/triage-solver-venv` — a native-FS mirror with
+the same heavy packages — cuts that to seconds; `_fast_child_python()`
+prefers it (or `TRIAGE_SOLVER_PYTHON`) and falls back to the repo
+interpreter when neither exists. Without a mirror on a slow mount, a
+solver child can eat enough of its budget on imports to starve the actual
+search — the e2e crackme regressed exactly this way before the mirror.
+
 ## 4. The sandbox availability probe
 
 Every target binary and every generated exploit script this tool runs is

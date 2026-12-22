@@ -169,15 +169,23 @@ def _find_binsh(ldr) -> int | None:
 
 
 def _find_offset(path, ldr, disasm, log) -> int | None:
+    # The symbolic probe is ground truth; the heuristic is the fallback. The
+    # probe leans on angr/z3, which can abort the interpreter from native
+    # code, so it ships to a child process — a hard crash there folds to
+    # None and the heuristic below still answers.
     if HAS_ANGR:
-        try:
-            off = _symbolic_offset(path)
-            if off is not None:
-                log.append(f"offset via symbolic PC control: {off}")
-                return off
-        except Exception as exc:  # pragma: no cover - angr edge cases
-            log.append(f"symbolic offset failed: {exc}")
+        from triage_web.autopwn.registry import solver_call
 
+        off = solver_call(
+            "triage_web.autopwn.strat_ret2win:_symbolic_offset",
+            None,
+            budget=45.0,
+            path=path,
+        )
+        if off is not None:
+            log.append(f"offset via symbolic PC control: {off}")
+            return off
+        log.append("symbolic offset failed in worker; using overflow-site heuristic")
     sites = overflow_sites(ldr, disasm, build_known_calls(ldr), ldr.get_info()["bits"] == 64)
     if sites:
         est = sites[0].get("est_offset_to_ret")

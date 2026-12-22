@@ -113,14 +113,14 @@ def test_solve_honours_a_custom_flag_pattern(monkeypatch, tmp_path, autopwn_samp
 
 def test_solve_preserves_angr_verified_confidence(monkeypatch, tmp_path, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_angr
+    from triage_web.autopwn import registry, strat_angr
 
     monkeypatch.setenv("TRIAGE_RESULTS", str(tmp_path / "r.jsonl"))
     _no_evidence(monkeypatch)
     monkeypatch.setattr(
-        strat_angr,
-        "solve_with_angr",
-        lambda *a, **k: strat_angr.AngrResult(True, flag="SYN{dead}", confidence="verified"),
+        registry,
+        "solver_call",
+        lambda ref, result_cls, **k: strat_angr.AngrResult(True, flag="SYN{dead}", confidence="verified"),
     )
     target = _hunt_target(tmp_path, autopwn_samples)
     (tmp_path / "flag.txt").write_text("SYN{dead}\n", encoding="utf-8")
@@ -131,14 +131,14 @@ def test_solve_preserves_angr_verified_confidence(monkeypatch, tmp_path, autopwn
 
 def test_solve_preserves_angr_shape_only_confidence_on_a_recovered_flag(monkeypatch, tmp_path, autopwn_samples):
     import triage_web.autopwn as ap
-    from triage_web.autopwn import strat_angr
+    from triage_web.autopwn import registry, strat_angr
 
     monkeypatch.setenv("TRIAGE_RESULTS", str(tmp_path / "r.jsonl"))
     _no_evidence(monkeypatch)
     monkeypatch.setattr(
-        strat_angr,
-        "solve_with_angr",
-        lambda *a, **k: strat_angr.AngrResult(True, flag="flag{junk}", confidence="shape-only"),
+        registry,
+        "solver_call",
+        lambda ref, result_cls, **k: strat_angr.AngrResult(True, flag="flag{junk}", confidence="shape-only"),
     )
     target = _hunt_target(tmp_path, autopwn_samples)
     (tmp_path / "flag.txt").write_text("flag{junk}\n", encoding="utf-8")
@@ -207,7 +207,7 @@ def test_solve_no_flag_notes_keep_a_short_finding_but_drop_a_long_one(monkeypatc
     monkeypatch.setattr(
         strat_ret2win,
         "solve_ret2win",
-        lambda *a, **k: strat_ret2win.Ret2WinResult(
+        lambda path, **k: strat_ret2win.Ret2WinResult(
             ok=False, win="win", win_addr=0x401234, offset=40, reason="exploit ran but produced no flag"
         ),
     )
@@ -218,7 +218,7 @@ def test_solve_no_flag_notes_keep_a_short_finding_but_drop_a_long_one(monkeypatc
     monkeypatch.setattr(
         strat_ret2win,
         "solve_ret2win",
-        lambda *a, **k: strat_ret2win.Ret2WinResult(
+        lambda path, **k: strat_ret2win.Ret2WinResult(
             ok=False, win="w" * 200, win_addr=0x401234, offset=40, reason="exploit ran but produced no flag"
         ),
     )
